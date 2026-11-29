@@ -57,7 +57,7 @@ export default function PresenceBar({ presence, myId, roomId }: { presence: Room
           ))}
           {hiddenCount > 0 && (
             <button className="chip more" onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}>
-              +{hiddenCount} more…
+              {fit === 0 ? `See all ${hiddenCount}` : `+${hiddenCount} more`}…
             </button>
           )}
           {showAll && hiddenCount > 0 && (

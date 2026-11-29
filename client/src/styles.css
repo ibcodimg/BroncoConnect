@@ -479,3 +479,47 @@ img, canvas, svg { max-width: 100%; }
 @media (max-height: 500px) and (orientation: landscape) {
   .app-header nav { display: grid; grid-template-columns: 1fr 1fr; column-gap: 1rem; }
 }
+
+/* Graphing calculator & graphs in chat */
+.grapher .expr-row { flex-wrap: wrap; }
+.grapher .expr-label { font-weight: 600; font-family: ui-monospace, monospace; }
+.grapher .expr-row input { min-width: 0; }
+.grapher .expr-row .error { flex-basis: 100%; padding-left: 2.2rem; }
+.grapher .expr-remove { color: var(--muted); text-decoration: none; padding: 0.2rem 0.4rem; }
+.grapher-actions { flex-wrap: wrap; gap: 0.4rem; margin: 0.3rem 0; }
+.grapher .share-box { display: flex; gap: 0.4rem; margin: 0.3rem 0; }
+.grapher .share-box input { flex: 1; min-width: 0; }
+.grapher .status { margin: 0.2rem 0; color: var(--green); font-size: 0.9rem; }
+.grapher .zoom { display: flex; align-items: center; gap: 0.5rem; margin: 0.3rem 0; font-size: 0.9rem; }
+.grapher .zoom input { flex: 1; max-width: 240px; }
+.grapher canvas { display: block; touch-action: pan-y; }
+.graph-card { margin-top: 0.3rem; background: white; border: 1px solid var(--line); border-radius: 8px; padding: 0.45rem; max-width: 340px; cursor: default; }
+.graph-card canvas { width: 100%; height: auto; display: block; border-radius: 4px; background: #fcfcfa; }
+.graph-card ul { list-style: none; margin: 0.35rem 0; padding: 0; font-family: ui-monospace, monospace; font-size: 0.9rem; }
+.graph-card li { overflow-wrap: anywhere; }
+.graph-card .swatch { display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 2px; margin-right: 0.4rem; vertical-align: middle; }
+.graph-card .row { gap: 0.4rem; flex-wrap: wrap; align-items: center; }
+button.small { padding: 0.25rem 0.55rem; font-size: 0.85rem; }
+.pending-graph { margin: 0.3rem 0.5rem 0; padding: 0.35rem 0.6rem; background: #eef5ef; border-radius: 8px; font-size: 0.9rem; display: flex; align-items: center; gap: 0.3rem; }
+.pending-graph .link { margin-left: auto; text-decoration: none; }
+
+/* Phones: bigger tap targets, tab bars that wrap, who's-here names on their own line */
+@media (max-width: 800px) {
+  .segmented { flex-wrap: wrap; }
+  .admin .segmented button { flex: 1 1 auto; }
+  .presence-bar { flex-wrap: wrap; }
+  .presence-row { flex-basis: 100%; }
+  .chip { padding: 0.3rem 0.7rem; }
+  .win-title { min-height: 40px; }
+  .win-close { min-width: 40px; min-height: 36px; font-size: 1.4rem; }
+  .desk-toolbar .link { padding: 0.5rem 0.25rem; }
+  input[type='checkbox'], input[type='radio'] { width: 20px !important; height: 20px; padding: 0; margin: 0; flex: none !important; }
+  .mute-option, label:has(> input[type='checkbox']), label:has(> input[type='radio']) {
+    display: flex; justify-content: flex-start; align-items: center; gap: 0.5rem; min-height: 36px; text-align: left;
+  }
+  .admin .users-table { display: block; overflow-x: auto; max-width: 100%; }
+  .admin .users-table td { min-width: 6rem; }
+  .tag button { min-width: 32px; min-height: 32px; font-size: 1.15rem; }
+  .messages .author, .username { padding: 0.25rem 0; display: inline-block; }
+  .grapher-actions button { flex: 1 1 auto; }
+}

@@ -1,4 +1,5 @@
 import { findRoom, roomKicker } from '@shared/buildings';
+import { graphMessage } from '@shared/graph';
 import type { ChatMessage, RoomPresence, Stroke } from '@shared/types';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -8,6 +9,8 @@ import PresenceBar from '../components/PresenceBar';
 import { useOpenUser } from '../components/UserCard';
 import Whiteboard from '../components/Whiteboard';
 import { FEATURE_COMPONENTS, FEATURE_LABELS } from '../features';
+import GraphingCalculator from '../features/GraphingCalculator';
+import { mergeFunctions } from '../lib/graph';
 import { useMutes } from '../lib/mutes';
 import { recordVisit } from '../lib/recentRooms';
 import { useSession } from '../lib/session';
@@ -30,7 +33,7 @@ function defaultLayout(width: number, height: number): Record<string, WinRect> {
     shared: sideBySide
       ? { x: chatW + gap + boardW + gap, y: 0, w: boardW, h: boardH, z: 3 }
       : { x: chatW + gap, y: boardH + gap, w: boardW, h: boardH, z: 3 },
-    'feature-graphing-calculator': { x: chatW + gap, y: height + gap, w: Math.min(660, rest), h: 600, z: 4 },
+    calculator: { x: chatW + gap, y: height + gap, w: Math.min(660, rest), h: 640, z: 4 },
   };
 }
 
@@ -54,6 +57,27 @@ function usePersonalBoard(roomId: string) {
   return [strokes, setStrokes] as const;
 }
 
+/** Each room remembers its own calculator functions in this browser. */
+function useRoomGraph(roomId: string) {
+  const key = `broncoconnect:graph:${roomId}`;
+  const [exprs, setExprs] = useState<string[]>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(key) ?? 'null');
+      return Array.isArray(v) && v.every((e) => typeof e === 'string') ? v : [''];
+    } catch {
+      return [''];
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(key, JSON.stringify(exprs));
+    } catch {
+      /* ignore */
+    }
+  }, [key, exprs]);
+  return [exprs, setExprs] as const;
+}
+
 export default function RoomPage() {
   const { roomId = 'campus' } = useParams();
   // key: give each room its own fresh state (chat, boards) when navigating between rooms.
@@ -68,6 +92,9 @@ function Room({ roomId }: { roomId: string }) {
   const [presence, setPresence] = useState<RoomPresence | null>(null);
   const [personal, setPersonal] = usePersonalBoard(roomId);
   const [notice, setNotice] = useState<string | null>(null);
+  const [graph, setGraph] = useRoomGraph(roomId);
+  const [focus, setFocus] = useState<{ id: string; seq: number }>();
+  const showWindow = (id: string) => setFocus((f) => ({ id, seq: (f?.seq ?? 0) + 1 }));
   const myPublicId = me?.publicId;
   const mutes = useMutes();
   const openUser = useOpenUser();
@@ -177,6 +204,10 @@ function Room({ roomId }: { roomId: string }) {
           onSend={(text) => socket.emit('chat:send', { roomId, text })}
           onDelete={(messageId) => socket.emit('chat:delete', { roomId, messageId })}
           onEdit={(messageId, text) => socket.emit('chat:edit', { roomId, messageId, text })}
+          onAddGraph={(exprs) => {
+            setGraph((prev) => mergeFunctions(prev, exprs));
+            showWindow('calculator');
+          }}
         />
       ),
     },
@@ -223,6 +254,23 @@ function Room({ roomId }: { roomId: string }) {
         />
       ),
     },
+    {
+      id: 'calculator',
+      label: '📈 Calculator',
+      title: '📈 Graphing calculator',
+      minW: 320,
+      minH: 320,
+      children: (
+        <GraphingCalculator
+          exprs={graph}
+          onChange={setGraph}
+          onShare={(exprs, caption) => {
+            socket.emit('chat:send', { roomId, text: graphMessage(exprs, caption) });
+            showWindow('chat');
+          }}
+        />
+      ),
+    },
     ...(room.features ?? []).flatMap((f) => {
       const Feature = FEATURE_COMPONENTS[f];
       return Feature
@@ -243,7 +291,7 @@ function Room({ roomId }: { roomId: string }) {
           {notice} <small>(click to dismiss)</small>
         </p>
       )}
-      <Desk windows={windows} storageKey="broncoconnect:layout:v2" defaults={defaultLayout} />
+      <Desk windows={windows} storageKey="broncoconnect:layout:v2" defaults={defaultLayout} focus={focus} />
     </div>
   );
 }

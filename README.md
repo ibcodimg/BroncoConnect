@@ -19,7 +19,7 @@ CS 4800 project by Bill Ma. The original pitch is in [`docs/CS4800_Project_Idea_
 | ✅ | **Room windows**: drag the chat, boards, and tools by their title bars, resize them from the corner, and stack them like desktop windows. Layout is saved per browser. |
 | ✅ | **Live map colors**: buildings get darker green as more people are there (online in the chatroom plus on campus by schedule). |
 | ✅ | **Admin**: review reports with the reported person's recent messages, look up users, and ban by user or IP for 1 hour to 30 days or permanently. |
-| ✅ scaffolded | **Building-specific tools**: a graphing calculator in Building 8 (College of Science, home of Math & Stats). |
+| ✅ done | **Graphing calculator in every chatroom**: share functions to chat as live graph cards, copy/paste them between chat and calculators. Uses a small built-in parser (`shared/graph.ts`) that only understands math, so pasted functions can't run code. |
 | ✅ scaffolded | **Anonymous, optional profile**: display name, major, commuter or resident, what you're looking for, and your weekly schedule. No account; the site remembers you through a random id in your browser. |
 | ✅ scaffolded | **Find people**: matches by same building, same day, and overlapping time. |
 | ✅ | **Tutor4Tutor**: trade help with someone who knows what you need (and needs what you know), or tutor one-sided as a volunteer. Courses can include the professor, and same-professor matches and people on campus at the same times rank first. |
@@ -69,7 +69,7 @@ broncoconnect/
 │   ├── public/              static files (buildings.geojson goes here)
 │   └── src/
 │       ├── components/      CampusMap, BuildingPanel, Chat, Whiteboard, BoardClipboard
-│       ├── features/        building-specific tools (GraphingCalculator) + registry
+│       ├── features/        GraphingCalculator + registry for building-specific tools
 │       ├── lib/             api, socket, session, anonymous identity
 │       └── pages/           Campus, Room, Profile, Matches
 ├── server/

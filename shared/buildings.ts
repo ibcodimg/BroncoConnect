@@ -115,10 +115,8 @@ const PLACES: [string, string][] = [
   ['cpp-enterprises', 'Cal Poly Pomona Enterprises'],
 ];
 
-/** Building-specific extras. Math & Statistics live in the College of Science (Building 8). */
-const FEATURES: Record<string, Building['features']> = {
-  'building-8': ['graphing-calculator'],
-};
+/** Building-specific extras. (The graphing calculator used to be Building 8 only; every room has it now.) */
+const FEATURES: Record<string, Building['features']> = {};
 
 const withFeatures = (b: Building): Building => (FEATURES[b.id] ? { ...b, features: FEATURES[b.id] } : b);
 

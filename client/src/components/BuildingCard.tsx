@@ -2,10 +2,6 @@ import { roomKicker } from '@shared/buildings';
 import type { BuildingSummary } from '@shared/types';
 import { Link } from 'react-router-dom';
 
-const FEATURE_LABELS: Record<string, string> = {
-  'graphing-calculator': '📈 Graphing calculator',
-};
-
 /** Building info shown in the map popup (or floating panel): number, name, who's here, Join button. */
 export default function BuildingCard({ building }: { building: BuildingSummary }) {
   return (
@@ -20,9 +16,7 @@ export default function BuildingCard({ building }: { building: BuildingSummary }
           <strong>{building.onCampusNow}</strong> here right now (by schedule)
         </li>
       </ul>
-      {building.features?.length ? (
-        <p className="features">{building.features.map((f) => FEATURE_LABELS[f] ?? f).join(' · ')}</p>
-      ) : null}
+      <p className="features">💬 Chat · ✏️ Whiteboards · 📈 Graphing calculator</p>
       <Link className="button primary" to={`/room/${building.id}`}>
         Join chatroom
       </Link>

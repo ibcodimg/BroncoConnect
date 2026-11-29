@@ -29,6 +29,8 @@ interface Props {
   defaults: (deskWidth: number, viewHeight: number) => Layout;
   /** Extra controls shown next to the window toggles. */
   toolbar?: ReactNode;
+  /** Change `seq` to show a window (un-hide it, bring it forward, scroll to it). */
+  focus?: { id: string; seq: number };
 }
 
 const NARROW = 800; // below this width windows just stack
@@ -46,7 +48,7 @@ function load(key: string): Layout | null {
  * A "desktop" of windows: drag a window by its title bar, resize it from the bottom-right corner,
  * click it to bring it to the front, hide/show it from the toolbar.
  */
-export default function Desk({ windows, storageKey, defaults, toolbar }: Props) {
+export default function Desk({ windows, storageKey, defaults, toolbar, focus }: Props) {
   const deskRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const viewHeight = () => {
@@ -148,6 +150,19 @@ export default function Desk({ windows, storageKey, defaults, toolbar }: Props) 
     });
   };
 
+  useEffect(() => {
+    if (!focus) return;
+    setLayout((prev) => {
+      if (!prev?.[focus.id]) return prev;
+      const top = Math.max(...Object.values(prev).map((r) => r.z));
+      const next = { ...prev, [focus.id]: { ...prev[focus.id], hidden: false, z: top + 1 } };
+      save(next);
+      return next;
+    });
+    requestAnimationFrame(() => deskRef.current?.querySelector(`[data-win="${focus.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus?.seq]);
+
   // Stack on narrow screens, and on short ones (a phone turned sideways), where dragging windows is impractical.
   const narrow = width > 0 && (width < NARROW || window.innerHeight < 560);
   const visible = windows.filter((w) => !layout?.[w.id]?.hidden);
@@ -193,7 +208,7 @@ export default function Desk({ windows, storageKey, defaults, toolbar }: Props) 
             if (!r) return null;
             const style = narrow ? undefined : { left: r.x, top: r.y, width: r.w, height: r.h, zIndex: r.z };
             return (
-              <section key={w.id} className="win" style={style} onPointerDownCapture={() => bringToFront(w.id)}>
+              <section key={w.id} data-win={w.id} className="win" style={style} onPointerDownCapture={() => bringToFront(w.id)}>
                 <header
                   className="win-title"
                   onPointerDown={(e) => !narrow && startDrag(e, w.id, 'move')}

@@ -1,6 +1,8 @@
+import { graphMessage, parseFunctionSet, splitGraphMessage } from '@shared/graph';
 import type { ChatMessage } from '@shared/types';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutes } from '../lib/mutes';
+import GraphCard from './GraphCard';
 import { EditBox, EditedTag, Versions, useOpenHistory } from './MessageEditing';
 import ReportMessageDialog, { type ReportableMessage } from './ReportMessageDialog';
 import { UserName } from './UserCard';
@@ -15,15 +17,19 @@ interface Props {
   onDelete: (messageId: string) => void;
   /** Edit your own message. */
   onEdit: (messageId: string, text: string) => void;
+  /** Put shared functions into this room's calculator. */
+  onAddGraph?: (exprs: string[]) => void;
 }
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
-export default function Chat({ roomId, messages, myId, isAdmin, onSend, onDelete, onEdit }: Props) {
+export default function Chat({ roomId, messages, myId, isAdmin, onSend, onDelete, onEdit, onAddGraph }: Props) {
   const [text, setText] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const history = useOpenHistory();
+  /** Functions pasted into the message box, waiting to be sent as a graph. */
+  const [pendingGraph, setPendingGraph] = useState<string[] | null>(null);
   const [reporting, setReporting] = useState<ReportableMessage | null>(null);
   const list = useRef<HTMLOListElement>(null);
   const { isMuted } = useMutes();
@@ -46,8 +52,14 @@ export default function Chat({ roomId, messages, myId, isAdmin, onSend, onDelete
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const t = text.trim();
-    if (!t) return;
-    onSend(t);
+    if (pendingGraph) {
+      onSend(graphMessage(pendingGraph, t)); // what they typed becomes the graph's caption
+      setPendingGraph(null);
+    } else if (t) {
+      onSend(t);
+    } else {
+      return;
+    }
     setText('');
   };
 
@@ -64,7 +76,7 @@ export default function Chat({ roomId, messages, myId, isAdmin, onSend, onDelete
               className={`${mine ? 'mine' : ''} ${selected === m.id ? 'selected' : ''}`}
               onClick={(e) => {
                 const t = e.target as HTMLElement;
-                if (isEditing || t.closest('button, textarea, .versions')) return; // controls handle themselves
+                if (isEditing || t.closest('button, textarea, canvas, .versions, .graph-card')) return; // controls handle themselves
                 setSelected((s) => (s === m.id ? null : m.id));
               }}
               title={isEditing ? undefined : 'Click for options'}
@@ -83,7 +95,7 @@ export default function Chat({ roomId, messages, myId, isAdmin, onSend, onDelete
                   onCancel={() => setEditing(null)}
                 />
               ) : (
-                <p>{m.text}</p>
+                <MessageText text={m.text} onAddGraph={onAddGraph} />
               )}
 
               {history.isOpen(m.id) && <Versions edits={m.edits} />}
@@ -136,12 +148,48 @@ export default function Chat({ roomId, messages, myId, isAdmin, onSend, onDelete
       </ol>
       {reporting && <ReportMessageDialog message={reporting} onClose={() => setReporting(null)} />}
       {hiddenCount > 0 && <p className="hidden-note">{hiddenCount} message{hiddenCount === 1 ? '' : 's'} from muted people hidden</p>}
+      {pendingGraph && (
+        <div className="pending-graph">
+          📈 {pendingGraph.length} function{pendingGraph.length === 1 ? '' : 's'} ready to send
+          <span className="hint"> — add a note or just press Send</span>
+          <button className="link" onClick={() => setPendingGraph(null)} aria-label="Remove the pasted graph">
+            ✕
+          </button>
+        </div>
+      )}
       <form onSubmit={submit}>
-        <input value={text} onChange={(e) => setText(e.target.value)} maxLength={1000} placeholder="Message this building…" aria-label="Message" />
+        <input
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => {
+            // The message box is one line, which would mash several pasted functions together. Keep them as a graph.
+            const pasted = e.clipboardData.getData('text');
+            const fns = /[\n;]/.test(pasted.trim()) ? parseFunctionSet(pasted) : null;
+            if (fns) {
+              e.preventDefault();
+              setPendingGraph(fns);
+            }
+          }}
+          maxLength={1000}
+          placeholder={pendingGraph ? 'Add a note (optional)…' : 'Message this building…'}
+          aria-label="Message"
+        />
         <button className="primary" type="submit">
           Send
         </button>
       </form>
     </section>
+  );
+}
+
+/** Message text, with any shared functions shown as a graph card. */
+function MessageText({ text, onAddGraph }: { text: string; onAddGraph?: (exprs: string[]) => void }) {
+  const graph = splitGraphMessage(text);
+  if (!graph) return <p>{text}</p>;
+  return (
+    <>
+      {graph.caption && <p>{graph.caption}</p>}
+      <GraphCard exprs={graph.exprs} onAdd={onAddGraph} />
+    </>
   );
 }
