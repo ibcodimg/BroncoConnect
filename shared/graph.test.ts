@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { formatFunctionSet, graphMessage, splitGraphMessage, normalizeExpr, parseExpr, parseFunctionSet, splitPastedFunctions, tryParseExpr } from './graph.ts';
+import { formatFunctionSet, graphMessage, splitGraphMessage, normalizeExpr, parseExpr, parseFunctionSet, splitPastedFunctions, tryParseExpr } from './graph';
 
 const at = (expr: string, x: number) => parseExpr(expr)(x);
 const close = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≈ ${b}`);
