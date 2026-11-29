@@ -20,6 +20,9 @@ CS 4800 project by Bill Ma. The original pitch is in [`docs/CS4800_Project_Idea_
 | ✅ | **Live map colors**: buildings get darker green as more people are there (online in the chatroom plus on campus by schedule). |
 | ✅ | **Admin**: review reports with the reported person's recent messages, look up users, and ban by user or IP for 1 hour to 30 days or permanently. |
 | ✅ done | **Graphing calculator in every chatroom**: share functions to chat as live graph cards, copy/paste them between chat and calculators. Uses a small built-in parser (`shared/graph.ts`) that only understands math, so pasted functions can't run code. |
+| ✅ done | **Replies & @mentions**: reply to any chat message (quoted, tap to jump); type @ to mention someone — they get a 🔔 notification. |
+| ✅ done | **Share whiteboard to chat**: post the board (or a selection) as a picture others can copy onto their own board. |
+| ✅ done | **Campus alerts** (📣): campus-wide posts like "free pizza in 163!" — everyone online gets a pop-up, anyone can reply or report, one per person every 5 min, auto-expire after 30 min–3 h. |
 | ✅ scaffolded | **Anonymous, optional profile**: display name, major, commuter or resident, what you're looking for, and your weekly schedule. No account; the site remembers you through a random id in your browser. |
 | ✅ scaffolded | **Find people**: matches by same building, same day, and overlapping time. |
 | ✅ | **Tutor4Tutor**: trade help with someone who knows what you need (and needs what you know), or tutor one-sided as a volunteer. Courses can include the professor, and same-professor matches and people on campus at the same times rank first. |

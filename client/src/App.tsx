@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { BoardClipboardProvider } from './components/BoardClipboard';
 import HeaderActions from './components/HeaderActions';
+import LivePanels, { LiveButtons } from './components/LivePanels';
 import ProfileNudge from './components/ProfileNudge';
 import RecentRooms from './components/RecentRooms';
 import { UserCardProvider } from './components/UserCard';
 import { api } from './lib/api';
+import { LiveProvider } from './lib/live';
 import { MuteProvider } from './lib/mutes';
 import { SessionProvider, useSession } from './lib/session';
 import AdminPage from './pages/AdminPage';
@@ -38,6 +40,7 @@ function Header() {
       <NavLink to="/" className="brand">
         🐴 BroncoConnect
       </NavLink>
+      <LiveButtons />
       <button className="menu-toggle" onClick={() => setMenuOpen((v) => !v)} aria-expanded={menuOpen} aria-label="Menu">
         {menuOpen ? '✕' : '☰'}
         {!menuOpen && unreadDms > 0 && <span className="badge">{unreadDms}</span>}
@@ -82,6 +85,7 @@ function Shell() {
     <>
       <Header />
       <ProfileNudge />
+      <LivePanels />
       <main className="app-main">
         <Routes>
           <Route path="/" element={<CampusPage />} />
@@ -106,7 +110,9 @@ export default function App() {
       <MuteProvider>
         <UserCardProvider>
           <BoardClipboardProvider>
-            <Shell />
+            <LiveProvider>
+              <Shell />
+            </LiveProvider>
           </BoardClipboardProvider>
         </UserCardProvider>
       </MuteProvider>

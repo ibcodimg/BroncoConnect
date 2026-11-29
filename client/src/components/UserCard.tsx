@@ -6,6 +6,7 @@ import { api } from '../lib/api';
 import { useMutes } from '../lib/mutes';
 import { LOOKING_SHORT } from '../lib/labels';
 import { useSession } from '../lib/session';
+import Portal from './Portal';
 
 interface Target {
   publicId: string;
@@ -98,6 +99,7 @@ function UserCardModal({ target, onClose }: { target: Target; onClose: () => voi
     );
 
   return (
+    <Portal>
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal user-card" role="dialog" aria-modal="true" aria-label="User">
         <button className="close" onClick={onClose} aria-label="Close">
@@ -215,6 +217,7 @@ function UserCardModal({ target, onClose }: { target: Target; onClose: () => voi
         )}
       </div>
     </div>
+    </Portal>
   );
 }
 

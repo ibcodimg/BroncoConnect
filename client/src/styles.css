@@ -523,3 +523,79 @@ button.small { padding: 0.25rem 0.55rem; font-size: 0.85rem; }
   .messages .author, .username { padding: 0.25rem 0; display: inline-block; }
   .grapher-actions button { flex: 1 1 auto; }
 }
+
+/* ---- Replies, mentions, shared drawings ---- */
+.reply-quote {
+  display: block; width: 100%; text-align: left; margin: 0.15rem 0 0.1rem; padding: 0.2rem 0.5rem;
+  border: none; border-left: 3px solid var(--green-2, #4a8a5c); background: #f2f6f3; border-radius: 4px;
+  color: #555; font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+}
+.reply-quote strong { color: var(--green); }
+.messages li.for-me { background: #fff8e6; box-shadow: inset 3px 0 0 #e0a800; }
+.messages li.flash { animation: flash 1.6s ease-out; }
+@keyframes flash { 0%, 30% { background: #ffe9a8; } 100% { background: transparent; } }
+.username.mention { color: var(--green); font-weight: 600; background: #e8f2eb; border-radius: 4px; padding: 0 0.2rem; }
+.username.mention.me { background: #ffe9a8; color: #6b4e00; }
+.compose { position: relative; }
+.compose-note { margin: 0.3rem 0.5rem 0; padding: 0.35rem 0.6rem; background: #eef5ef; border-radius: 8px; font-size: 0.9rem; display: flex; align-items: center; gap: 0.3rem; min-width: 0; }
+.compose-note .compose-snippet { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.compose-note .link { margin-left: auto; text-decoration: none; }
+.mention-suggest {
+  position: absolute; bottom: calc(100% + 4px); left: 0.5rem; z-index: 5; list-style: none; margin: 0; padding: 0.25rem;
+  background: white; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px #0002; min-width: 180px; max-width: 90%;
+}
+.mention-suggest button { display: block; width: 100%; text-align: left; border: none; background: none; padding: 0.4rem 0.6rem; border-radius: 6px; }
+.mention-suggest button.active, .mention-suggest button:hover { background: #e8f2eb; }
+.chat-drawing { margin-top: 0.3rem; background: white; border: 1px solid var(--line); border-radius: 8px; padding: 0.4rem; max-width: 360px; cursor: default; }
+.chat-drawing canvas { width: 100%; height: auto; display: block; background: #fcfcfa; border-radius: 4px; }
+.chat-drawing .row { margin-top: 0.3rem; gap: 0.4rem; align-items: center; flex-wrap: wrap; }
+.whiteboard .share-box { display: flex; gap: 0.4rem; margin-top: 0.4rem; }
+.whiteboard .share-box input { flex: 1; min-width: 0; }
+
+/* ---- Campus alerts, mentions panel, toasts ---- */
+.live-buttons { display: flex; gap: 0.35rem; margin-left: 0.5rem; }
+.live-buttons button {
+  position: relative; background: transparent; color: white; border: 1px solid #ffffff66; padding: 0.3rem 0.6rem; font-size: 0.95rem; white-space: nowrap;
+}
+.live-buttons button:hover { background: #ffffff1a; }
+.live-buttons .badge { position: absolute; top: -6px; right: -6px; }
+.modal.sheet { width: min(560px, 100%); }
+.post-alert { display: flex; flex-direction: column; gap: 0.4rem; padding-bottom: 0.8rem; border-bottom: 1px solid var(--line); margin-bottom: 0.6rem; }
+.post-alert textarea { width: 100%; font: inherit; padding: 0.45rem; border: 1px solid var(--line); border-radius: 8px; resize: vertical; }
+.post-alert .row { gap: 0.4rem; flex-wrap: wrap; }
+.post-alert select { flex: 1 1 140px; min-width: 0; }
+.alert-list, .mention-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; }
+.alert-item { border: 1px solid var(--line); border-radius: 10px; padding: 0.6rem 0.75rem; background: #fffdf5; }
+.alert-item.focused { border-color: #e0a800; box-shadow: 0 0 0 2px #ffe9a8; }
+.alert-text { margin: 0; font-size: 1.05rem; font-weight: 600; overflow-wrap: anywhere; }
+.alert-meta { margin: 0.2rem 0; font-size: 0.85rem; color: var(--muted); }
+.alert-actions { gap: 0.8rem; font-size: 0.85rem; }
+.alert-replies { list-style: none; margin: 0.4rem 0; padding: 0 0 0 0.6rem; border-left: 2px solid var(--line); font-size: 0.92rem; }
+.alert-replies li { padding: 0.15rem 0; overflow-wrap: anywhere; }
+.small-link { font-size: 0.8rem; text-decoration: none; padding: 0 0.2rem; }
+.alert-reply { display: flex; gap: 0.4rem; margin-top: 0.3rem; }
+.alert-reply input { flex: 1; min-width: 0; }
+.mention-list a { display: block; padding: 0.5rem 0.6rem; border: 1px solid var(--line); border-radius: 8px; text-decoration: none; color: inherit; }
+.mention-list a:hover { background: #f2f6f3; }
+.mention-text { display: block; color: #444; margin-top: 0.15rem; overflow-wrap: anywhere; }
+.toasts { position: fixed; z-index: 1900; left: 50%; transform: translateX(-50%); bottom: 1rem; width: min(480px, calc(100vw - 1.5rem)); display: flex; flex-direction: column; gap: 0.5rem; }
+.toast { display: flex; align-items: center; gap: 0.6rem; background: white; border-radius: 12px; padding: 0.6rem 0.7rem; box-shadow: 0 8px 30px #0003; border-left: 5px solid var(--green); animation: toast-in 0.25s ease-out; }
+.toast-alert { border-left-color: #e0a800; }
+.toast-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.toast-body span { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.toast-close { border: none; background: none; font-size: 1.3rem; color: var(--muted); padding: 0 0.3rem; }
+@keyframes toast-in { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
+.card-alert { display: block; width: 100%; text-align: left; margin: 0 0 0.5rem; padding: 0.4rem 0.55rem; border: 1px solid #f0d27a; background: #fff8e6; border-radius: 8px; font-size: 0.9rem; }
+.building-list .alert-dot { margin-left: auto; font-size: 0.85rem; }
+.building-list .alert-dot + .badge { margin-left: 0.3rem; }
+
+@media (max-width: 1150px) {
+  .live-buttons { margin-left: auto; }
+  .live-buttons + .menu-toggle { margin-left: 0.35rem; }
+}
+@media (max-width: 800px) {
+  .live-label { display: none; }
+  .live-buttons button { min-height: 36px; min-width: 40px; }
+  .reply-quote { font-size: 0.8rem; }
+  .toasts { bottom: 0.6rem; }
+}

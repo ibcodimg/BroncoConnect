@@ -188,7 +188,11 @@ function Reports() {
             {r.surrounding.length > 0 && (
               <div className="report-context">
                 <p className="meta">
-                  {r.messageKind === 'dm' ? '🔒 Reported private message (with surrounding messages from that conversation)' : '💬 Reported chat message in context'}
+                  {r.messageKind === 'dm'
+                    ? '🔒 Reported private message (with surrounding messages from that conversation)'
+                    : r.messageKind === 'alert'
+                      ? '📣 Reported campus alert (with its replies)'
+                      : '💬 Reported chat message in context'}
                 </p>
                 <ol>
                   {r.surrounding.map((l, i) => (
@@ -304,6 +308,9 @@ function Overview() {
 const AUDIT_LABELS: Record<AuditType, string> = {
   'chat-message': '💬 Message sent',
   'chat-edited': '✏️ Message edited',
+  'alert-posted': '📣 Alert posted',
+  'alert-reply': '💬 Alert reply',
+  'alert-deleted': '🗑 Alert removed',
   'chat-deleted': '🗑 Message deleted',
   'chat-purged': '🧹 Chatroom purged',
   report: '⚑ Report sent',

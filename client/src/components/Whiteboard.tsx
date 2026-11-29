@@ -36,6 +36,8 @@ interface Props {
   isHidden?: (s: Stroke) => boolean;
   onToggleHideAuthor?: (authorId: string, authorName: string) => void;
   onAuthorClick?: (authorId: string) => void;
+  /** Post a picture of the board (or the selection) to the room's chat. */
+  onShare?: (strokes: Stroke[], caption: string) => void;
 }
 
 const MODES: { mode: Mode; label: string; title: string }[] = [
@@ -137,6 +139,8 @@ export default function Whiteboard(props: Props) {
   const [width, setWidth] = useState(4);
   const [locked, setLocked] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [sharing, setSharing] = useState(false);
+  const [shareNote, setShareNote] = useState('');
   // Move / resize / rotate in progress: the transformed copies are drawn instead of the originals.
   const transform = useRef<{ kind: 'move' | 'scale' | 'rotate'; handle?: Handle; start: Point; box: Rect; originals: Stroke[] } | null>(null);
   const [preview, setPreview] = useState<Stroke[] | null>(null);
@@ -460,7 +464,28 @@ export default function Whiteboard(props: Props) {
             Undo
           </button>
           <button onClick={onClearMine}>Clear mine</button>
+          {props.onShare && (
+            <button onClick={() => setSharing((v) => !v)} disabled={visible.length === 0} aria-expanded={sharing} title="Post a picture of this board (or just what's selected) in chat">
+              💬 Share
+            </button>
+          )}
         </div>
+        {sharing && props.onShare && (
+          <form
+            className="share-box"
+            onSubmit={(e) => {
+              e.preventDefault();
+              props.onShare!(selectedStrokes.length ? selectedStrokes : visible, shareNote.trim());
+              setSharing(false);
+              setShareNote('');
+            }}
+          >
+            <input value={shareNote} onChange={(e) => setShareNote(e.target.value)} maxLength={300} placeholder="Add a note (optional)" aria-label="Note to send with the drawing" autoFocus />
+            <button className="primary" type="submit">
+              Send {selectedStrokes.length ? `${selectedStrokes.length} selected` : 'whole board'} to chat
+            </button>
+          </form>
+        )}
       </header>
       <div className="canvas-wrap">
       <canvas

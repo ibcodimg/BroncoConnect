@@ -119,7 +119,7 @@ export interface ReportView {
   id: string;
   reason: ReportReason;
   /** When a specific message was reported: where it was. */
-  messageKind?: 'chat' | 'dm';
+  messageKind?: 'chat' | 'dm' | 'alert';
   /** The reported message with up to 5 messages before and after it (snapshot at report time). */
   surrounding: ReportContextLine[];
   /** The reported person's recent drawings at report time, grouped by room. */
@@ -140,6 +140,9 @@ export const AUDIT_TYPES = [
   'chat-edited',
   'chat-deleted',
   'chat-purged',
+  'alert-posted',
+  'alert-reply',
+  'alert-deleted',
   'report',
   'report-resolved',
   'suggestion',
@@ -280,6 +283,57 @@ export interface ChatMessage {
   editedAt?: string;
   /** Earlier versions, oldest first (anyone can view them). */
   edits?: { text: string; editedAt: string }[];
+  /** The message this one replies to (a snapshot, so it still shows if the original is deleted). */
+  replyTo?: ReplyRef;
+  /** People @mentioned in the text (checked by the server). */
+  mentions?: { publicId: string; displayName: string }[];
+  /** A whiteboard drawing shared into chat. */
+  drawing?: Stroke[];
+}
+
+export interface ReplyRef {
+  id: string;
+  authorId: string;
+  authorName: string;
+  /** First ~140 characters of the original. */
+  text: string;
+}
+
+/** Someone @mentioned you in a chatroom. */
+export interface MentionNotice {
+  messageId: string;
+  roomId: string;
+  from: { publicId: string; displayName: string };
+  text: string;
+  createdAt: string;
+}
+
+/** Limits for whiteboard drawings shared into chat. */
+export const SHARED_DRAWING_MAX_STROKES = 300;
+export const SHARED_DRAWING_MAX_POINTS = 6000;
+
+// ---- Campus alerts: short campus-wide posts everyone online sees ("free pizza in 163!") ----
+
+export const ALERT_COOLDOWN_MINUTES = 5;
+export const ALERT_DURATIONS = [30, 60, 180] as const; // minutes an alert stays up
+export const ALERT_MAX_LENGTH = 200;
+
+export interface AlertReply {
+  id: string;
+  author: { publicId: string; displayName: string };
+  text: string;
+  createdAt: string;
+}
+
+export interface CampusAlert {
+  id: string;
+  author: { publicId: string; displayName: string };
+  text: string;
+  /** Optional building it's about (a room id). */
+  buildingId?: string;
+  createdAt: string;
+  expiresAt: string;
+  replies: AlertReply[];
 }
 
 export interface Point {
@@ -318,7 +372,8 @@ export interface ClientToServerEvents {
   'session:hello': (payload: { anonId: string }, ack: (me: Me) => void) => void;
   'room:join': (payload: { roomId: string }) => void;
   'room:leave': (payload: { roomId: string }) => void;
-  'chat:send': (payload: { roomId: string; text: string }) => void;
+  /** replyTo: a message id in the same room. mentions: publicIds whose @name appears in the text. */
+  'chat:send': (payload: { roomId: string; text: string; replyTo?: string; mentions?: string[]; drawing?: Stroke[] }) => void;
   /** Delete a message: your own, or any message if you're an admin. */
   'chat:delete': (payload: { roomId: string; messageId: string }) => void;
   /** Edit your own message. The previous text is kept as an earlier version. */
@@ -340,6 +395,10 @@ export interface ServerToClientEvents {
   'room:presence': (presence: RoomPresence) => void;
   'chat:history': (payload: { roomId: string; messages: ChatMessage[] }) => void;
   'chat:message': (message: ChatMessage) => void;
+  'mention:new': (notice: MentionNotice) => void;
+  'alert:new': (alert: CampusAlert) => void;
+  'alert:updated': (alert: CampusAlert) => void;
+  'alert:removed': (payload: { id: string }) => void;
   'chat:removed': (payload: { roomId: string; messageId: string }) => void;
   'chat:edited': (message: ChatMessage) => void;
   /** An admin purged a room's messages ('all' = every room). */

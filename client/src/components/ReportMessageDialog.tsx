@@ -1,10 +1,13 @@
 import type { ReportReason } from '@shared/types';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../lib/api';
+import Portal from './Portal';
 
 export interface ReportableMessage {
-  kind: 'chat' | 'dm';
+  kind: 'chat' | 'dm' | 'alert';
+  /** For alerts: the alert id (replyId set when reporting one reply). */
   id: string;
+  replyId?: string;
   authorName: string;
   text: string;
   roomId?: string;
@@ -36,7 +39,7 @@ export default function ReportMessageDialog({ message, onClose }: { message: Rep
     setState('sending');
     setError(null);
     try {
-      await api.report({ reason, details: details.trim() || undefined, roomId: message.roomId, message: { kind: message.kind, id: message.id } });
+      await api.report({ reason, details: details.trim() || undefined, roomId: message.roomId, message: { kind: message.kind, id: message.id, ...(message.replyId ? { replyId: message.replyId } : {}) } });
       setState('sent');
     } catch (err) {
       setError((err as Error).message);
@@ -45,12 +48,13 @@ export default function ReportMessageDialog({ message, onClose }: { message: Rep
   };
 
   return (
+    <Portal>
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" role="dialog" aria-modal="true" aria-label="Report message">
         <button className="close" onClick={onClose} aria-label="Close">
           ×
         </button>
-        <h2>⚑ Report message</h2>
+        <h2>⚑ Report {message.kind === 'alert' ? (message.replyId ? 'reply' : 'alert') : 'message'}</h2>
         {state === 'sent' ? (
           <>
             <p>Thanks. An admin will review it.</p>
@@ -64,7 +68,9 @@ export default function ReportMessageDialog({ message, onClose }: { message: Rep
             <p className="hint">
               {message.kind === 'dm'
                 ? 'Admins will see this message and a few messages around it from this conversation. They can’t see your other private messages.'
-                : 'Admins will see this message and the messages around it.'}
+                : message.kind === 'alert'
+                  ? 'Admins will see the alert and its replies, even after it ends.'
+                  : 'Admins will see this message and the messages around it.'}
             </p>
             {(Object.keys(REASONS) as (keyof typeof REASONS)[]).map((r) => (
               <label key={r} className="mute-option">
@@ -85,5 +91,6 @@ export default function ReportMessageDialog({ message, onClose }: { message: Rep
         )}
       </div>
     </div>
+    </Portal>
   );
 }

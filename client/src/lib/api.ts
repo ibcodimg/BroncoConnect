@@ -4,10 +4,12 @@ import type {
   BanNotice,
   BanView,
   BuildingSummary,
+  CampusAlert,
   Conversation,
   DirectMessage,
   FriendsList,
   Match,
+  MentionNotice,
   PublicProfile,
   PublicUser,
   ReportReason,
@@ -86,8 +88,20 @@ export const api = {
   setMapLink: (featureId: string, roomId: string | null) => request<{ ok: true }>('/map-links', json('PUT', { featureId, roomId })),
 
   /** targetId omitted = general report (bug / problem). */
-  report: (r: { targetId?: string; reason: ReportReason; details?: string; roomId?: string; message?: { kind: 'chat' | 'dm'; id: string } }) =>
-    request<{ ok: true }>('/reports', json('POST', r)),
+  report: (r: {
+    targetId?: string;
+    reason: ReportReason;
+    details?: string;
+    roomId?: string;
+    message?: { kind: 'chat' | 'dm' | 'alert'; id: string; replyId?: string };
+  }) => request<{ ok: true }>('/reports', json('POST', r)),
+
+  mentions: () => request<MentionNotice[]>('/mentions'),
+  alerts: () => request<CampusAlert[]>('/alerts'),
+  postAlert: (a: { text: string; buildingId?: string; minutes: number }) => request<CampusAlert>('/alerts', json('POST', a)),
+  replyToAlert: (id: string, text: string) => request<CampusAlert>(`/alerts/${id}/replies`, json('POST', { text })),
+  deleteAlert: (id: string) => request<{ ok: true }>(`/alerts/${id}`, json('DELETE')),
+  deleteAlertReply: (id: string, replyId: string) => request<{ ok: true }>(`/alerts/${id}/replies/${replyId}`, json('DELETE')),
   suggest: (text: string) => request<{ ok: true }>('/suggestions', json('POST', { text })),
 
   admin: {

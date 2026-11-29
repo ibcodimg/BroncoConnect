@@ -11,7 +11,7 @@ const reportSchema = new Schema(
     /** Snapshot of the target's recent messages in that room, so evidence survives deletion. */
     context: { type: [{ text: String, createdAt: Date, _id: false }], default: [] },
     /** Set when a specific message was reported. */
-    messageKind: { type: String, enum: ['chat', 'dm'] },
+    messageKind: { type: String, enum: ['chat', 'dm', 'alert'] },
     messageId: { type: String },
     /** Reported message + up to 5 before/after (snapshot; DMs only from the reporter's own conversation). */
     surrounding: {

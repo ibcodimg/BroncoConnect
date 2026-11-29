@@ -3,6 +3,7 @@ import { findRoom } from '../../../shared/buildings';
 import { REPORT_REASONS, type ReportReason, type Stroke } from '../../../shared/types';
 import { audit } from '../lib/audit';
 import { currentUser, requireUser } from '../lib/auth';
+import { Alert } from '../models/Alert';
 import { DirectMessage } from '../models/DirectMessage';
 import { Message } from '../models/Message';
 import { Report } from '../models/Report';
@@ -27,7 +28,7 @@ async function chatContext(msg: { _id: unknown; roomId: string; createdAt?: Date
   const line = (m: (typeof before)[number], reported = false): Line => ({
     authorId: m.authorId,
     authorName: m.authorName,
-    text: m.text,
+    text: m.text || (m.drawing?.length ? '🖼 [shared a drawing — shown under Drawings]' : ''),
     createdAt: m.createdAt ?? at,
     ...versionsOf(m),
     ...(reported ? { reported } : {}),
@@ -56,6 +57,24 @@ async function dmContext(dm: { _id: unknown; from: string; to: string; createdAt
   return [...before.reverse().map((m) => line(m)), line(dm as (typeof before)[number], true), ...after.map((m) => line(m))];
 }
 
+/** A campus alert and its replies, with the reported one (the alert itself, or one reply) marked. */
+function alertContext(
+  alert: { authorId: string; authorName: string; text: string; createdAt?: Date; replies: { _id?: unknown; authorId?: string | null; authorName?: string | null; text?: string | null; createdAt?: Date | null }[] },
+  replyId?: string,
+): Line[] {
+  const at = alert.createdAt ?? new Date();
+  return [
+    { authorId: alert.authorId, authorName: `📣 ${alert.authorName}`, text: alert.text, createdAt: at, ...(replyId ? {} : { reported: true }) },
+    ...alert.replies.slice(-20).map((r) => ({
+      authorId: r.authorId ?? '',
+      authorName: r.authorName ?? '',
+      text: r.text ?? '',
+      createdAt: r.createdAt ?? at,
+      ...(replyId && String(r._id) === replyId ? { reported: true } : {}),
+    })),
+  ];
+}
+
 /** The person's 40 most recent strokes, grouped by room; long pen strokes thinned to ≤400 points. */
 async function recentDrawings(publicId: string) {
   const strokes = await StrokeModel.find({ authorId: publicId, tool: { $ne: 'eraser' } }).sort({ createdAt: -1 }).limit(40).lean();
@@ -78,7 +97,7 @@ async function recentDrawings(publicId: string) {
 
 /**
  * Report a person, a specific message (chat or DM), or a general problem.
- * Body: { reason, details?, targetId?, roomId?, message?: { kind: 'chat' | 'dm', id } }
+ * Body: { reason, details?, targetId?, roomId?, message?: { kind: 'chat' | 'dm' | 'alert', id, replyId? } }
  */
 reportsRouter.post('/', async (req, res, next) => {
   try {
@@ -95,10 +114,22 @@ reportsRouter.post('/', async (req, res, next) => {
 
     let room = typeof roomId === 'string' && findRoom(roomId) ? roomId : undefined;
     let surrounding: Line[] = [];
-    let messageKind: 'chat' | 'dm' | undefined;
+    let messageKind: 'chat' | 'dm' | 'alert' | undefined;
     let messageId: string | undefined;
+    let sharedDrawing: Stroke[] = [];
 
-    if (message && (message.kind === 'chat' || message.kind === 'dm') && typeof message.id === 'string' && OBJECT_ID.test(message.id)) {
+    if (message?.kind === 'alert' && typeof message.id === 'string' && OBJECT_ID.test(message.id)) {
+      const alert = await Alert.findById(message.id).lean();
+      if (!alert) return res.status(404).json({ error: 'That alert has ended' });
+      const replyId = typeof message.replyId === 'string' && OBJECT_ID.test(message.replyId) ? message.replyId : undefined;
+      const reply = replyId ? alert.replies.find((r) => String(r._id) === replyId) : undefined;
+      if (replyId && !reply) return res.status(404).json({ error: 'That reply was deleted' });
+      messageKind = 'alert';
+      messageId = message.id;
+      targetId = reply ? reply.authorId ?? undefined : alert.authorId;
+      room = alert.buildingId ?? undefined;
+      surrounding = alertContext(alert, replyId);
+    } else if (message && (message.kind === 'chat' || message.kind === 'dm') && typeof message.id === 'string' && OBJECT_ID.test(message.id)) {
       messageKind = message.kind;
       messageId = message.id;
       if (message.kind === 'chat') {
@@ -107,6 +138,14 @@ reportsRouter.post('/', async (req, res, next) => {
         targetId = msg.authorId;
         room = msg.roomId;
         surrounding = await chatContext(msg);
+        sharedDrawing = (msg.drawing ?? []).map((d) => ({
+          id: d.id ?? '',
+          authorId: msg.authorId,
+          tool: (d.tool ?? 'pen') as Stroke['tool'],
+          color: d.color ?? '#000',
+          width: d.width ?? 2,
+          points: d.points.map((p) => ({ x: p.x ?? 0, y: p.y ?? 0 })),
+        }));
       } else {
         const dm = await DirectMessage.findById(message.id).lean();
         // You can only report a private message from your own conversation, and only one the other person sent.
@@ -138,7 +177,10 @@ reportsRouter.post('/', async (req, res, next) => {
       messageKind,
       messageId,
       surrounding,
-      drawings: targetId ? await recentDrawings(targetId) : [],
+      drawings: [
+        ...(sharedDrawing.length ? [{ roomId: `${(room && findRoom(room)?.name) || 'Chat'}: the reported drawing`, strokes: sharedDrawing }] : []),
+        ...(targetId ? await recentDrawings(targetId) : []),
+      ],
     });
 
     audit('report', {
@@ -146,7 +188,7 @@ reportsRouter.post('/', async (req, res, next) => {
       target: target ? { publicId: target.publicId, displayName: displayNameOf(target) } : undefined,
       roomId: room,
       // Never put DM text in the audit log.
-      detail: `${reason}${messageKind ? ` · reported a ${messageKind === 'dm' ? 'private message' : 'chat message'}` : general ? ' · general problem' : ''}`,
+      detail: `${reason}${messageKind ? ` · reported ${{ dm: 'a private message', chat: 'a chat message', alert: 'a campus alert' }[messageKind]}` : general ? ' · general problem' : ''}`,
     });
     res.json({ ok: true });
   } catch (err) {

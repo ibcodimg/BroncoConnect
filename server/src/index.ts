@@ -18,6 +18,8 @@ import { reportsRouter } from './routes/reports';
 import { suggestionsRouter } from './routes/suggestions';
 import { tagsRouter } from './routes/tags';
 import { tutoringRouter } from './routes/tutoring';
+import { alertsRouter } from './routes/alerts';
+import { mentionsRouter } from './routes/mentions';
 import { usersRouter } from './routes/users';
 import { registerSockets, type SocketData } from './sockets';
 
@@ -39,6 +41,8 @@ app.use('/api/map-links', mapLinksRouter);
 app.use('/api/tags', tagsRouter);
 app.use('/api/suggestions', suggestionsRouter);
 app.use('/api/tutoring', tutoringRouter);
+app.use('/api/alerts', alertsRouter);
+app.use('/api/mentions', mentionsRouter);
 
 // In production, serve the built client from the same server.
 const here = path.dirname(fileURLToPath(import.meta.url));

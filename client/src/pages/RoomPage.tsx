@@ -1,4 +1,5 @@
 import { findRoom, roomKicker } from '@shared/buildings';
+import { shrinkDrawing } from '@shared/drawing';
 import { graphMessage } from '@shared/graph';
 import type { ChatMessage, RoomPresence, Stroke } from '@shared/types';
 import { useCallback, useEffect, useState } from 'react';
@@ -188,6 +189,13 @@ function Room({ roomId }: { roomId: string }) {
     socket.emit('board:update', { roomId, strokes: changed });
   };
 
+  const shareDrawing = (strokes: Stroke[], caption: string) => {
+    const drawing = shrinkDrawing(strokes);
+    if (!drawing.length) return;
+    socket.emit('chat:send', { roomId, text: caption, drawing });
+    showWindow('chat');
+  };
+
   const windows: DeskWindow[] = [
     {
       id: 'chat',
@@ -201,12 +209,18 @@ function Room({ roomId }: { roomId: string }) {
           messages={messages}
           myId={myId}
           isAdmin={me.isAdmin}
-          onSend={(text) => socket.emit('chat:send', { roomId, text })}
+          people={presence?.users ?? []}
+          onSend={(m) => socket.emit('chat:send', { roomId, ...m })}
           onDelete={(messageId) => socket.emit('chat:delete', { roomId, messageId })}
           onEdit={(messageId, text) => socket.emit('chat:edit', { roomId, messageId, text })}
           onAddGraph={(exprs) => {
             setGraph((prev) => mergeFunctions(prev, exprs));
             showWindow('calculator');
+          }}
+          onCopyDrawing={(strokes) => {
+            // Fresh ids and you as the author, so it's ordinary ink on your own board.
+            setPersonal((prev) => [...prev, ...strokes.map((s) => ({ ...s, id: crypto.randomUUID(), authorId: myId, locked: undefined }))]);
+            showWindow('personal');
           }}
         />
       ),
@@ -227,6 +241,7 @@ function Room({ roomId }: { roomId: string }) {
           onUpdate={updatePersonal}
           onUndo={undoPersonal}
           onClearMine={() => setPersonal([])}
+          onShare={shareDrawing}
         />
       ),
     },
@@ -251,6 +266,7 @@ function Room({ roomId }: { roomId: string }) {
           isHidden={isDrawHidden}
           onAuthorClick={(publicId) => openUser({ publicId, roomId })}
           onToggleHideAuthor={(publicId, displayName) => mutes.toggle({ publicId, displayName, kind: 'draw', scope: roomId })}
+          onShare={shareDrawing}
         />
       ),
     },

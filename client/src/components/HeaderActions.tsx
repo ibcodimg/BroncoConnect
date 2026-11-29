@@ -1,6 +1,7 @@
 import type { PublicUser, ReportReason } from '@shared/types';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api } from '../lib/api';
+import Portal from './Portal';
 
 const PERSON_REASONS: Record<Exclude<ReportReason, 'bug'>, string> = {
   harassment: 'Harassment or bullying',
@@ -17,6 +18,7 @@ function Dialog({ title, onClose, children }: { title: string; onClose: () => vo
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   return (
+    <Portal>
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" role="dialog" aria-modal="true" aria-label={title}>
         <button className="close" onClick={onClose} aria-label="Close">
@@ -26,6 +28,7 @@ function Dialog({ title, onClose, children }: { title: string; onClose: () => vo
         {children}
       </div>
     </div>
+    </Portal>
   );
 }
 

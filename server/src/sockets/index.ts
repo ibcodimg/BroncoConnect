@@ -1,9 +1,13 @@
 import type { Server, Socket } from 'socket.io';
 import { findRoom } from '../../../shared/buildings';
+import { mentions as textMentions } from '../../../shared/mentions';
 import {
   BOARD_HEIGHT,
   BOARD_WIDTH,
+  SHARED_DRAWING_MAX_POINTS,
+  SHARED_DRAWING_MAX_STROKES,
   type ChatMessage,
+  type ReplyRef,
   type ClientToServerEvents,
   type ServerToClientEvents,
   type Stroke,
@@ -44,13 +48,34 @@ function toChat(doc: {
   createdAt?: Date;
   editedAt?: Date | null;
   edits?: { text?: string | null; editedAt?: Date | null }[] | null;
+  replyTo?: { id?: string | null; authorId?: string | null; authorName?: string | null; text?: string | null } | null;
+  mentions?: { publicId?: string | null; displayName?: string | null }[] | null;
+  drawing?: { id?: string | null; authorId?: string | null; tool?: string | null; color?: string | null; width?: number | null; points: { x?: number | null; y?: number | null }[] }[] | null;
 }): ChatMessage {
   return {
     id: String(doc._id),
     roomId: doc.roomId,
     author: { publicId: doc.authorId, displayName: doc.authorName },
-    text: doc.text,
+    text: doc.text ?? '',
     createdAt: (doc.createdAt ?? new Date()).toISOString(),
+    ...(doc.replyTo?.id
+      ? { replyTo: { id: doc.replyTo.id, authorId: doc.replyTo.authorId ?? '', authorName: doc.replyTo.authorName ?? '', text: doc.replyTo.text ?? '' } }
+      : {}),
+    ...(doc.mentions?.length
+      ? { mentions: doc.mentions.map((m) => ({ publicId: m.publicId ?? '', displayName: m.displayName ?? '' })) }
+      : {}),
+    ...(doc.drawing?.length
+      ? {
+          drawing: doc.drawing.map((d) => ({
+            id: d.id ?? '',
+            authorId: d.authorId ?? '',
+            tool: (d.tool ?? 'pen') as Stroke['tool'],
+            color: d.color ?? '#000',
+            width: d.width ?? 2,
+            points: d.points.map((p) => ({ x: p.x ?? 0, y: p.y ?? 0 })),
+          })),
+        }
+      : {}),
     ...(doc.editedAt
       ? {
           editedAt: doc.editedAt.toISOString(),
@@ -62,6 +87,25 @@ function toChat(doc: {
 
 const MESSAGE_ID = /^[a-f0-9]{24}$/;
 const MAX_VERSIONS = 20;
+
+/** Snippet used in reply quotes and notifications. */
+const snippet = (m: { text?: string | null; drawing?: unknown[] | null }) => (m.text?.trim() || (m.drawing?.length ? '🖼 Drawing' : '')).slice(0, 140);
+
+/** A drawing shared into chat: valid strokes, within the size limits. Returns null if it isn't. */
+function cleanDrawing(drawing: unknown, authorId: string): Stroke[] | null {
+  if (!Array.isArray(drawing) || drawing.length === 0 || drawing.length > SHARED_DRAWING_MAX_STROKES) return null;
+  if (!drawing.every((s) => validStroke(s as Stroke))) return null;
+  const strokes = drawing as Stroke[];
+  if (strokes.reduce((n, s) => n + s.points.length, 0) > SHARED_DRAWING_MAX_POINTS + strokes.length) return null;
+  return strokes.map((s, i) => ({
+    id: `${i}`,
+    authorId,
+    tool: s.tool,
+    color: s.color,
+    width: s.width,
+    points: s.points.map(({ x, y }) => ({ x, y })),
+  }));
+}
 
 function validStroke(s: Stroke): boolean {
   return (
@@ -165,19 +209,61 @@ export function registerSockets(io: IO) {
       broadcastPresence(roomId);
     });
 
-    socket.on('chat:send', async ({ roomId, text }) => {
+    socket.on('chat:send', async ({ roomId, text, replyTo, mentions, drawing }) => {
       const me = requireMe();
       if (!me || !inRoom(roomId) || typeof text !== 'string') return;
       const clean = text.trim().slice(0, 1000);
-      if (!clean) return;
+      const strokes = drawing === undefined ? null : cleanDrawing(drawing, me.publicId);
+      if (drawing !== undefined && !strokes) return socket.emit('error:message', 'That drawing is too big to share. Select part of it first.');
+      if (!clean && !strokes) return;
       const now = Date.now();
       if (now - socket.data.lastChatAt < 400) return socket.emit('error:message', 'Slow down a little.');
       socket.data.lastChatAt = now;
 
       try {
-        const doc = await Message.create({ roomId, authorId: me.publicId, authorName: me.displayName, text: clean });
-        io.to(roomId).emit('chat:message', toChat(doc));
-        audit('chat-message', { actor: me, roomId, detail: clean });
+        // Reply: snapshot the original so the quote survives edits and deletes.
+        let reply: ReplyRef | undefined;
+        if (typeof replyTo === 'string' && MESSAGE_ID.test(replyTo)) {
+          const orig = await Message.findOne({ _id: replyTo, roomId }).lean();
+          if (orig) reply = { id: String(orig._id), authorId: orig.authorId, authorName: orig.authorName, text: snippet(orig) };
+        }
+
+        // Mentions: only people whose @name really is in the text, at most 10, never yourself.
+        const ids = Array.isArray(mentions) ? [...new Set(mentions.filter((m): m is string => typeof m === 'string'))].slice(0, 10) : [];
+        const people = ids.length && clean ? await User.find({ publicId: { $in: ids } }).lean() : [];
+        const mentioned = people
+          .map((u) => ({ publicId: u.publicId, displayName: displayNameOf(u) }))
+          .filter((u) => u.publicId !== me.publicId && textMentions(clean, u.displayName));
+
+        const doc = await Message.create({
+          roomId,
+          authorId: me.publicId,
+          authorName: me.displayName,
+          text: clean,
+          ...(reply ? { replyTo: reply } : {}),
+          ...(mentioned.length ? { mentions: mentioned } : {}),
+          ...(strokes ? { drawing: strokes } : {}),
+        });
+        const msg = toChat(doc.toObject());
+        io.to(roomId).emit('chat:message', msg);
+
+        // Notify everyone mentioned, plus the person being replied to.
+        const notify = new Set(mentioned.map((u) => u.publicId));
+        if (reply && reply.authorId !== me.publicId) notify.add(reply.authorId);
+        for (const publicId of notify) {
+          emitToUser(publicId, 'mention:new', {
+            messageId: msg.id,
+            roomId,
+            from: msg.author,
+            text: snippet(doc),
+            createdAt: msg.createdAt,
+          });
+        }
+        audit('chat-message', {
+          actor: me,
+          roomId,
+          detail: `${reply ? `↩ ${reply.authorName}: ` : ''}${strokes ? `[drawing, ${strokes.length} strokes] ` : ''}${clean}`,
+        });
       } catch (err) {
         console.error('chat:send', err);
       }
@@ -191,11 +277,12 @@ export function registerSockets(io: IO) {
       if (!msg) return;
       io.to(roomId).emit('chat:removed', { roomId, messageId });
       const self = msg.authorId === me.publicId;
+      const what = msg.text || (msg.drawing?.length ? '[drawing]' : '');
       audit('chat-deleted', {
         actor: me,
         target: self ? undefined : { publicId: msg.authorId, displayName: msg.authorName },
         roomId,
-        detail: `${self ? 'deleted own message' : 'deleted by admin'}: ${msg.text}`,
+        detail: `${self ? 'deleted own message' : 'deleted by admin'}: ${what}`,
       });
     });
 
@@ -204,18 +291,24 @@ export function registerSockets(io: IO) {
       const me = requireMe();
       if (!me || typeof messageId !== 'string' || !MESSAGE_ID.test(messageId) || typeof text !== 'string') return;
       const clean = text.trim().slice(0, 1000);
-      if (!clean) return;
       const now = Date.now();
       if (now - socket.data.lastChatAt < 400) return socket.emit('error:message', 'Slow down a little.');
       socket.data.lastChatAt = now;
 
       const msg = await Message.findOne({ _id: messageId, roomId, authorId: me.publicId });
-      if (!msg || msg.text === clean) return;
+      // A drawing's caption may be cleared; ordinary messages can't be edited to nothing.
+      if (!msg || msg.text === clean || (!clean && !msg.drawing?.length)) return;
       if ((msg.edits?.length ?? 0) >= MAX_VERSIONS) return socket.emit('error:message', 'This message has been edited too many times.');
       const previous = msg.text;
       msg.edits.push({ text: previous, editedAt: msg.editedAt ?? msg.createdAt });
       msg.text = clean;
       msg.editedAt = new Date();
+      // Keep only mentions that are still in the text.
+      if (msg.mentions?.length)
+        msg.set(
+          'mentions',
+          msg.mentions.filter((m) => textMentions(clean, m.displayName ?? '')).map((m) => ({ publicId: m.publicId, displayName: m.displayName })),
+        );
       await msg.save();
       io.to(roomId).emit('chat:edited', toChat(msg.toObject()));
       audit('chat-edited', { actor: me, roomId, detail: `“${previous}” → “${clean}”` });

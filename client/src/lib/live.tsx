@@ -1,0 +1,173 @@
+import type { CampusAlert, MentionNotice } from '@shared/types';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { api } from './api';
+import { useMutes } from './mutes';
+import { useSession } from './session';
+import { socket } from './socket';
+
+/**
+ * Live, app-wide things that aren't tied to one page: campus alerts, @mentions/replies to you,
+ * and the little pop-up toasts for them.
+ */
+
+export interface Toast {
+  id: string;
+  kind: 'alert' | 'mention';
+  title: string;
+  text: string;
+  /** Where "Open" goes (mentions). */
+  to?: string;
+  alertId?: string;
+}
+
+type Panel = 'alerts' | 'mentions' | null;
+
+interface Live {
+  alerts: CampusAlert[];
+  mentions: MentionNotice[];
+  unseenMentions: number;
+  markMentionsSeen: () => void;
+  toasts: Toast[];
+  dismissToast: (id: string) => void;
+  panel: Panel;
+  /** Open a panel; for alerts, optionally scroll to one. */
+  openPanel: (panel: Panel, alertId?: string) => void;
+  focusAlertId: string | null;
+  /** Merge a server response (after posting/replying) without waiting for the broadcast. */
+  upsertAlert: (a: CampusAlert) => void;
+  removeAlert: (id: string) => void;
+}
+
+const LiveContext = createContext<Live>({
+  alerts: [],
+  mentions: [],
+  unseenMentions: 0,
+  markMentionsSeen: () => {},
+  toasts: [],
+  dismissToast: () => {},
+  panel: null,
+  openPanel: () => {},
+  focusAlertId: null,
+  upsertAlert: () => {},
+  removeAlert: () => {},
+});
+
+const SEEN_KEY = 'broncoconnect:mentionsSeenAt';
+const readSeen = () => {
+  try {
+    return localStorage.getItem(SEEN_KEY) ?? '';
+  } catch {
+    return '';
+  }
+};
+
+const TOAST_MS = { alert: 20_000, mention: 10_000 };
+
+export function LiveProvider({ children }: { children: ReactNode }) {
+  const { me } = useSession();
+  const myId = me?.publicId;
+  const { isMuted } = useMutes();
+  const [alerts, setAlerts] = useState<CampusAlert[]>([]);
+  const [mentions, setMentions] = useState<MentionNotice[]>([]);
+  const [seenAt, setSeenAt] = useState(readSeen);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [panel, setPanel] = useState<Panel>(null);
+  const [focusAlertId, setFocusAlertId] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  // Expired alerts drop off on their own.
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    if (!myId) return;
+    api.alerts().then(setAlerts).catch(() => {});
+    api.mentions().then(setMentions).catch(() => {});
+  }, [myId]);
+
+  const pushToast = useCallback((t: Toast) => {
+    setToasts((prev) => [t, ...prev.filter((x) => x.id !== t.id)].slice(0, 3));
+    setTimeout(() => setToasts((prev) => prev.filter((x) => x.id !== t.id)), TOAST_MS[t.kind]);
+  }, []);
+
+  const upsertAlert = useCallback(
+    (a: CampusAlert) => setAlerts((prev) => (prev.some((x) => x.id === a.id) ? prev.map((x) => (x.id === a.id ? a : x)) : [a, ...prev])),
+    [],
+  );
+  const removeAlert = useCallback((id: string) => setAlerts((prev) => prev.filter((x) => x.id !== id)), []);
+
+  useEffect(() => {
+    const onNew = (a: CampusAlert) => {
+      upsertAlert(a);
+      if (a.author.publicId !== myId && !isMuted(a.author.publicId, 'text', 'alerts')) {
+        pushToast({ id: `alert-${a.id}`, kind: 'alert', title: `📣 ${a.author.displayName}`, text: a.text, alertId: a.id });
+      }
+    };
+    const onRemoved = ({ id }: { id: string }) => removeAlert(id);
+    const onMention = (n: MentionNotice) => {
+      if (isMuted(n.from.publicId, 'text', n.roomId)) return;
+      setMentions((prev) => [n, ...prev.filter((x) => x.messageId !== n.messageId)].slice(0, 30));
+      const here = window.location.pathname === `/room/${n.roomId}`;
+      if (!here) pushToast({ id: `mention-${n.messageId}`, kind: 'mention', title: `@ ${n.from.displayName} mentioned you`, text: n.text, to: `/room/${n.roomId}#msg-${n.messageId}` });
+    };
+    socket.on('alert:new', onNew);
+    socket.on('alert:updated', upsertAlert);
+    socket.on('alert:removed', onRemoved);
+    socket.on('mention:new', onMention);
+    return () => {
+      socket.off('alert:new', onNew);
+      socket.off('alert:updated', upsertAlert);
+      socket.off('alert:removed', onRemoved);
+      socket.off('mention:new', onMention);
+    };
+  }, [myId, isMuted, pushToast, upsertAlert, removeAlert]);
+
+  const markMentionsSeen = useCallback(() => {
+    const at = new Date().toISOString();
+    setSeenAt(at);
+    try {
+      localStorage.setItem(SEEN_KEY, at);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const value = useMemo<Live>(() => {
+    const active = alerts.filter((a) => Date.parse(a.expiresAt) > now && !isMuted(a.author.publicId, 'text', 'alerts'));
+    return {
+      alerts: active,
+      mentions,
+      unseenMentions: mentions.filter((m) => m.createdAt > seenAt).length,
+      markMentionsSeen,
+      toasts,
+      dismissToast: (id) => setToasts((prev) => prev.filter((t) => t.id !== id)),
+      panel,
+      openPanel: (p, alertId) => {
+        setPanel(p);
+        setFocusAlertId(alertId ?? null);
+      },
+      focusAlertId,
+      upsertAlert,
+      removeAlert,
+    };
+  }, [alerts, now, isMuted, mentions, seenAt, markMentionsSeen, toasts, panel, focusAlertId, upsertAlert, removeAlert]);
+
+  return <LiveContext.Provider value={value}>{children}</LiveContext.Provider>;
+}
+
+export const useLive = () => useContext(LiveContext);
+
+/** "just now", "5m", "2h" */
+export function ago(iso: string, now = Date.now()) {
+  const m = Math.round((now - Date.parse(iso)) / 60_000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m}m ago`;
+  return `${Math.round(m / 60)}h ago`;
+}
+
+export function endsIn(iso: string, now = Date.now()) {
+  const m = Math.max(0, Math.round((Date.parse(iso) - now) / 60_000));
+  return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m left` : `${m}m left`;
+}

@@ -3,10 +3,12 @@ import type { BuildingSummary } from '@shared/types';
 import { useEffect, useMemo, useState } from 'react';
 import CampusMap from '../components/CampusMap';
 import { api } from '../lib/api';
+import { useLive } from '../lib/live';
 
 const REFRESH_MS = 15_000;
 
 export default function CampusPage() {
+  const { alerts } = useLive();
   const [buildings, setBuildings] = useState<BuildingSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -36,6 +38,7 @@ export default function CampusPage() {
     return buildings.filter((b) => !q || b.name.toLowerCase().includes(q) || b.number.toLowerCase() === q);
   }, [buildings, query]);
 
+  const alertRooms = new Set(alerts.map((a) => a.buildingId));
   return (
     <div className="campus-page">
       <aside className="building-list">
@@ -52,6 +55,11 @@ export default function CampusPage() {
               <button className={b.id === selectedId ? 'active' : ''} onClick={() => setSelectedId(b.id)}>
                 <span className="num">{roomTag(b)}</span>
                 <span className="name">{b.name}</span>
+                {alertRooms.has(b.id) && (
+                  <span className="alert-dot" title="Campus alert here">
+                    📣
+                  </span>
+                )}
                 {b.onlineCount > 0 && <span className="badge">{b.onlineCount}</span>}
               </button>
             </li>
