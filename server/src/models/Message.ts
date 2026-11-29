@@ -21,7 +21,7 @@ const messageSchema = new Schema(
     mentions: { type: [{ publicId: String, displayName: String, _id: false }], default: undefined },
     /** A whiteboard drawing shared into chat (size-capped on the way in). */
     drawing: {
-      type: [{ id: String, authorId: String, tool: String, color: String, width: Number, points: [pointSchema], _id: false }],
+      type: [{ id: String, authorId: String, tool: String, color: String, width: Number, points: [pointSchema], rings: { type: [Number], default: undefined }, _id: false }],
       default: undefined,
     },
   },

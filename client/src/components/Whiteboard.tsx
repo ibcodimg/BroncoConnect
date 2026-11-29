@@ -13,6 +13,7 @@ import {
   type Handle,
   type Rect,
 } from '@shared/geometry';
+import { computeFill, fillRings, FILL_SCALE, pointInFill } from '@shared/fill';
 import { BOARD_HEIGHT, BOARD_WIDTH, type Point, type Stroke, type Tool } from '@shared/types';
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { useBoardClipboard } from './BoardClipboard';
@@ -46,6 +47,7 @@ const MODES: { mode: Mode; label: string; title: string }[] = [
   { mode: 'line', label: '／ Line', title: 'Line' },
   { mode: 'rect', label: '▭ Rect', title: 'Rectangle' },
   { mode: 'ellipse', label: '◯ Ellipse', title: 'Ellipse' },
+  { mode: 'fill', label: '🪣 Fill', title: 'Paint bucket: tap inside a closed shape to fill it (tap a fill again to recolor it)' },
   { mode: 'eraser', label: '🧽 Eraser', title: 'Erase whole strokes you drag over' },
 ];
 
@@ -57,6 +59,19 @@ let activeBoard: symbol | null = null;
 function drawStroke(ctx: CanvasRenderingContext2D, s: Stroke) {
   const pts = s.points;
   if (pts.length === 0) return;
+  if (s.tool === 'fill') {
+    ctx.save();
+    ctx.fillStyle = s.color;
+    ctx.beginPath();
+    for (const ring of fillRings(s)) {
+      ctx.moveTo(ring[0].x, ring[0].y);
+      for (const p of ring) ctx.lineTo(p.x, p.y);
+      ctx.closePath();
+    }
+    ctx.fill('evenodd'); // holes stay empty
+    ctx.restore();
+    return;
+  }
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -96,6 +111,28 @@ function dashedRect(ctx: CanvasRenderingContext2D, r: Rect, color: string) {
   ctx.strokeStyle = color;
   ctx.strokeRect(r.x - 4, r.y - 4, r.w + 8, r.h + 8);
   ctx.restore();
+}
+
+/** Fills go underneath ink, so filling a shape never covers its outline or anything drawn inside it. */
+export const paintOrder = (strokes: Stroke[]) => [...strokes.filter((s) => s.tool === 'fill'), ...strokes.filter((s) => s.tool !== 'fill')];
+
+/**
+ * Paint-bucket "walls": every line on the board drawn onto a small hidden canvas. Lines are drawn
+ * a little thicker than they look so hairline gaps from fast drawing don't leak.
+ */
+function wallsMask(strokes: Stroke[]): { walls: Uint8Array; w: number; h: number } {
+  const w = Math.round(BOARD_WIDTH * FILL_SCALE);
+  const h = Math.round(BOARD_HEIGHT * FILL_SCALE);
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  ctx.scale(FILL_SCALE, FILL_SCALE);
+  for (const s of strokes) if (s.tool !== 'fill') drawStroke(ctx, { ...s, width: s.width + 2 });
+  const data = ctx.getImageData(0, 0, w, h).data;
+  const walls = new Uint8Array(w * h);
+  for (let i = 0; i < walls.length; i++) walls[i] = data[i * 4 + 3] > 40 ? 1 : 0;
+  return { walls, w, h };
 }
 
 /** Selection box with 4 resize corners and a rotate knob. `k` = board units per screen pixel. */
@@ -141,6 +178,7 @@ export default function Whiteboard(props: Props) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [sharing, setSharing] = useState(false);
   const [shareNote, setShareNote] = useState('');
+  const [fillNote, setFillNote] = useState<string | null>(null);
   // Move / resize / rotate in progress: the transformed copies are drawn instead of the originals.
   const transform = useRef<{ kind: 'move' | 'scale' | 'rotate'; handle?: Handle; start: Point; box: Rect; originals: Stroke[] } | null>(null);
   const [preview, setPreview] = useState<Stroke[] | null>(null);
@@ -178,7 +216,7 @@ export default function Whiteboard(props: Props) {
     if (!ctx) return;
     ctx.clearRect(0, 0, BOARD_WIDTH, BOARD_HEIGHT);
     const previewById = new Map((preview ?? []).map((s) => [s.id, s]));
-    for (const s of visible) if (!erasing.has(s.id)) drawStroke(ctx, previewById.get(s.id) ?? s);
+    for (const s of paintOrder(visible)) if (!erasing.has(s.id)) drawStroke(ctx, previewById.get(s.id) ?? s);
     if (draft.current) drawStroke(ctx, draft.current);
     const shown = selectedStrokes.map((s) => previewById.get(s.id) ?? s);
     for (const s of shown) dashedRect(ctx, strokeBounds(s), '#2471a388');
@@ -301,7 +339,38 @@ export default function Whiteboard(props: Props) {
   };
 
   // ---- pointer handling ----
-  const topmostAt = (p: Point) => [...visible].reverse().find((s) => strokeHit(s, p, 6));
+  // Ink is picked before fills (fills sit underneath it).
+  const topmostAt = (p: Point) => [...paintOrder(visible)].reverse().find((s) => strokeHit(s, p, 6));
+
+  const paintBucket = (p: Point) => {
+    const { walls, w, h } = wallsMask(visible);
+    const result = computeFill(walls, w, h, p, FILL_SCALE, !!collaborative);
+    if ('error' in result) {
+      setFillNote(result.error);
+      return;
+    }
+    setFillNote(null);
+    const fill: Stroke = {
+      id: newId(),
+      authorId: myId,
+      tool: 'fill',
+      color,
+      width: 1,
+      points: result.points,
+      ...(result.rings.length ? { rings: result.rings } : {}),
+      ...(collaborative && locked ? { locked: true } : {}),
+    };
+    // Tapping an existing fill of the same area recolors it (replaces it) instead of stacking another on top.
+    const old = [...visible].reverse().find((s) => s.tool === 'fill' && pointInFill(s, p));
+    if (old && canErase(old)) {
+      const a = strokeBounds(old);
+      const b = strokeBounds(fill);
+      const same = Math.abs(a.x - b.x) + Math.abs(a.y - b.y) + Math.abs(a.w - b.w) + Math.abs(a.h - b.h) < 12;
+      if (same && old.color === color) return;
+      if (same) onErase([old.id]);
+    }
+    onAdd([fill]);
+  };
 
   const collectErase = (p: Point) => {
     const radius = 6 + width * 2;
@@ -342,6 +411,11 @@ export default function Whiteboard(props: Props) {
     if (mode === 'eraser') {
       setErasing(new Set());
       collectErase(p);
+      return;
+    }
+    if (mode === 'fill') {
+      setSelected(new Set());
+      paintBucket(p);
       return;
     }
     setSelected(new Set());
@@ -435,7 +509,10 @@ export default function Whiteboard(props: Props) {
         <h3>{title}</h3>
         <div className="toolbar" role="toolbar" aria-label={`${title} tools`}>
           {MODES.map((t) => (
-            <button key={t.mode} title={t.title} className={mode === t.mode ? 'active' : ''} onClick={() => setMode(t.mode)}>
+            <button key={t.mode} title={t.title} className={mode === t.mode ? 'active' : ''} onClick={() => {
+                setMode(t.mode);
+                setFillNote(null);
+              }}>
               {t.label}
             </button>
           ))}
@@ -505,9 +582,11 @@ export default function Whiteboard(props: Props) {
               ? `${selectedStrokes.length} selected · drag to move · corners resize (Shift keeps shape) · ◯ rotates · Ctrl+C/V · Delete`
               : `${selectedStrokes.length} selected · some is someone's unerasable ink, so it can be copied but not moved`
             : 'Click a drawing or drag a box to select. Shift adds to the selection. Ctrl+A selects all.'
-          : collaborative && locked
-            ? '🔒 New ink is unerasable by others.'
-            : ''}
+          : mode === 'fill'
+            ? fillNote ?? `Tap inside a closed shape to fill it.${collaborative ? ' Fills that would spill over the whole shared board are blocked.' : ''}${collaborative && locked ? ' 🔒 Unerasable.' : ''}`
+            : collaborative && locked
+              ? '🔒 New ink is unerasable by others.'
+              : ''}
       </p>
       {collaborative && authors.length > 0 && (
         <details className="mute-list">

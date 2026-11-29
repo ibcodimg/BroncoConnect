@@ -1,3 +1,4 @@
+import { pointInFill } from './fill';
 import type { Point, Stroke } from './types';
 
 export interface Rect {
@@ -44,6 +45,7 @@ export function strokePath(s: Stroke): Point[] {
 
 /** Does a circle of `radius` around p touch the stroke? */
 export function strokeHit(s: Stroke, p: Point, radius: number): boolean {
+  if (s.tool === 'fill') return pointInFill(s, p); // a fill is hit anywhere inside its area
   const path = strokePath(s);
   const reach = radius + s.width / 2;
   if (path.length === 1) return Math.hypot(p.x - path[0].x, p.y - path[0].y) <= reach;

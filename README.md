@@ -23,6 +23,8 @@ CS 4800 project by Bill Ma. The original pitch is in [`docs/CS4800_Project_Idea_
 | ✅ done | **Replies & @mentions**: reply to any chat message (quoted, tap to jump); type @ to mention someone — they get a 🔔 notification. |
 | ✅ done | **Share whiteboard to chat**: post the board (or a selection) as a picture others can copy onto their own board. |
 | ✅ done | **Campus alerts** (📣): campus-wide posts like "free pizza in 163!" — everyone online gets a pop-up, anyone can reply or report, one per person every 5 min, auto-expire after 30 min–3 h. |
+| ✅ done | **Pinned messages** (📌): pin a message for 15 min / 1 h / 3 h (admins: up to a week); max 3 per room, one per person; whoever pinned it, the author, or an admin can unpin. |
+| ✅ done | **Paint bucket** (🪣): fills closed areas (holes stay empty), drawn under the ink; recolor by filling again. The shared board blocks fills that would spill over the whole board. Works with select/move/rotate/erase/undo/share. |
 | ✅ scaffolded | **Anonymous, optional profile**: display name, major, commuter or resident, what you're looking for, and your weekly schedule. No account; the site remembers you through a random id in your browser. |
 | ✅ scaffolded | **Find people**: matches by same building, same day, and overlapping time. |
 | ✅ | **Tutor4Tutor**: trade help with someone who knows what you need (and needs what you know), or tutor one-sided as a volunteer. Courses can include the professor, and same-professor matches and people on campus at the same times rank first. |

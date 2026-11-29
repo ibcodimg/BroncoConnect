@@ -47,3 +47,13 @@ test('shared drawings are capped in size', () => {
   assert.deepEqual(shrinkDrawing([rect])[0].points, [{ x: 0, y: 0 }, { x: 10, y: 10 }]);
   assert.deepEqual(shrinkDrawing([]), []);
 });
+
+test('shared drawings keep a fill’s rings valid when thinned', async () => {
+  const { validRings } = await import('./fill');
+  const ring = (cx: number, n: number) => Array.from({ length: n }, (_, i) => ({ x: cx + 50 * Math.cos((i / n) * 6.283), y: 50 * Math.sin((i / n) * 6.283) }));
+  const fill: Stroke = { id: 'f', authorId: 'a', tool: 'fill', color: '#0f0', width: 1, points: [...ring(0, 3000), ...ring(500, 3000)], rings: [3000] };
+  const pen: Stroke = { id: 'p', authorId: 'a', tool: 'pen', color: '#000', width: 2, points: ring(900, 4000) };
+  const [f] = shrinkDrawing([fill, pen]);
+  assert.ok(f.rings && f.rings.length === 1);
+  assert.ok(validRings(f.points.length, f.rings));
+});

@@ -1,3 +1,4 @@
+import { fillRings } from '@shared/fill';
 import { strokeBounds, unionBounds } from '@shared/geometry';
 import type { Stroke } from '@shared/types';
 import { useEffect, useRef } from 'react';
@@ -16,9 +17,21 @@ export default function StrokePreview({ strokes, width = 320, height = 200 }: { 
     ctx.translate(pad + ((width - 2 * pad) - box.w * k) / 2, pad + ((height - 2 * pad) - box.h * k) / 2);
     ctx.scale(k, k);
     ctx.translate(-box.x, -box.y);
-    for (const s of strokes) {
+    // Fills first, underneath the ink (same as on the board).
+    for (const s of [...strokes.filter((x) => x.tool === 'fill'), ...strokes.filter((x) => x.tool !== 'fill')]) {
       const [a, b] = [s.points[0], s.points[s.points.length - 1]];
       if (!a) continue;
+      if (s.tool === 'fill') {
+        ctx.beginPath();
+        for (const ring of fillRings(s)) {
+          ctx.moveTo(ring[0].x, ring[0].y);
+          for (const p of ring) ctx.lineTo(p.x, p.y);
+          ctx.closePath();
+        }
+        ctx.fillStyle = s.color;
+        ctx.fill('evenodd');
+        continue;
+      }
       ctx.beginPath();
       ctx.lineWidth = s.width;
       ctx.lineCap = 'round';

@@ -1,9 +1,14 @@
 import type { Server, Socket } from 'socket.io';
 import { findRoom } from '../../../shared/buildings';
+import { validRings } from '../../../shared/fill';
 import { mentions as textMentions } from '../../../shared/mentions';
 import {
+  ADMIN_PIN_DURATIONS,
   BOARD_HEIGHT,
   BOARD_WIDTH,
+  MAX_PINS_PER_ROOM,
+  PIN_DURATIONS,
+  type PinnedMessage,
   SHARED_DRAWING_MAX_POINTS,
   SHARED_DRAWING_MAX_STROKES,
   type ChatMessage,
@@ -19,6 +24,7 @@ import { presence } from '../lib/presence';
 import { emitToUser, markOffline, markOnline } from '../lib/realtime';
 import { DirectMessage } from '../models/DirectMessage';
 import { Message } from '../models/Message';
+import { Pin } from '../models/Pin';
 import { StrokeModel } from '../models/Stroke';
 import { User, displayNameOf, majorsOf } from '../models/User';
 import { toDM } from '../routes/dms';
@@ -29,6 +35,7 @@ export interface SocketData {
   rooms: Set<string>;
   lastChatAt: number;
   lastDmAt: number;
+  lastPinAt: number;
   strokeTimes: number[];
 }
 
@@ -37,7 +44,10 @@ type S = Socket<ClientToServerEvents, ServerToClientEvents, Record<string, never
 
 const CHAT_HISTORY = 50;
 const BOARD_HISTORY = 2000;
-const TOOLS = new Set(['pen', 'line', 'rect', 'ellipse']);
+const TOOLS = new Set(['pen', 'line', 'rect', 'ellipse', 'fill']);
+/** Rings only belong on fills, and must index into the points properly. */
+const ringsOk = (s: Stroke) => (s.tool === 'fill' ? s.points.length >= 3 && validRings(s.points.length, s.rings) : s.rings === undefined);
+const ringsOf = (s: { rings?: number[] | null }) => (s.rings?.length ? { rings: [...s.rings] } : {});
 
 function toChat(doc: {
   _id: unknown;
@@ -50,7 +60,7 @@ function toChat(doc: {
   edits?: { text?: string | null; editedAt?: Date | null }[] | null;
   replyTo?: { id?: string | null; authorId?: string | null; authorName?: string | null; text?: string | null } | null;
   mentions?: { publicId?: string | null; displayName?: string | null }[] | null;
-  drawing?: { id?: string | null; authorId?: string | null; tool?: string | null; color?: string | null; width?: number | null; points: { x?: number | null; y?: number | null }[] }[] | null;
+  drawing?: { id?: string | null; authorId?: string | null; tool?: string | null; color?: string | null; width?: number | null; points: { x?: number | null; y?: number | null }[]; rings?: number[] | null }[] | null;
 }): ChatMessage {
   return {
     id: String(doc._id),
@@ -73,6 +83,7 @@ function toChat(doc: {
             color: d.color ?? '#000',
             width: d.width ?? 2,
             points: d.points.map((p) => ({ x: p.x ?? 0, y: p.y ?? 0 })),
+            ...ringsOf(d),
           })),
         }
       : {}),
@@ -104,6 +115,7 @@ function cleanDrawing(drawing: unknown, authorId: string): Stroke[] | null {
     color: s.color,
     width: s.width,
     points: s.points.map(({ x, y }) => ({ x, y })),
+    ...ringsOf(s),
   }));
 }
 
@@ -123,18 +135,40 @@ function validStroke(s: Stroke): boolean {
     s.points.length <= 5000 &&
     s.points.every(
       (p) => Number.isFinite(p?.x) && Number.isFinite(p?.y) && Math.abs(p.x) <= BOARD_WIDTH * 2 && Math.abs(p.y) <= BOARD_HEIGHT * 2,
-    )
+    ) &&
+    ringsOk(s)
   );
+}
+
+/** A room's live pins, oldest first, with their messages. Pins whose message is gone are cleaned up. */
+async function roomPins(roomId: string): Promise<PinnedMessage[]> {
+  const pins = await Pin.find({ roomId, expiresAt: { $gt: new Date() } }).sort({ createdAt: 1 }).lean();
+  if (!pins.length) return [];
+  const msgs = await Message.find({ _id: { $in: pins.map((p) => p.messageId) }, roomId }).lean();
+  const byId = new Map(msgs.map((m) => [String(m._id), m]));
+  const orphans = pins.filter((p) => !byId.has(p.messageId));
+  if (orphans.length) await Pin.deleteMany({ _id: { $in: orphans.map((p) => p._id) } });
+  return pins
+    .filter((p) => byId.has(p.messageId))
+    .map((p) => ({
+      roomId,
+      message: toChat(byId.get(p.messageId)!),
+      pinnedBy: { publicId: p.pinnedById, displayName: p.pinnedByName },
+      pinnedAt: (p.createdAt ?? new Date()).toISOString(),
+      expiresAt: p.expiresAt.toISOString(),
+    }));
 }
 
 export function registerSockets(io: IO) {
   const broadcastPresence = (roomId: string) => io.to(roomId).emit('room:presence', presence.snapshot(roomId));
+  const broadcastPins = async (roomId: string) => io.to(roomId).emit('chat:pins', { roomId, pins: await roomPins(roomId) });
 
   io.on('connection', (socket: S) => {
     socket.data.ip = ipFrom(socket.handshake.headers['x-forwarded-for'], socket.handshake.address);
     socket.data.rooms = new Set();
     socket.data.lastChatAt = 0;
     socket.data.lastDmAt = 0;
+    socket.data.lastPinAt = 0;
     socket.data.strokeTimes = [];
 
     const requireMe = () => {
@@ -183,6 +217,7 @@ export function registerSockets(io: IO) {
           StrokeModel.find({ roomId, tool: { $ne: 'eraser' } }).sort({ createdAt: -1 }).limit(BOARD_HISTORY).lean(),
         ]);
         socket.emit('chat:history', { roomId, messages: messages.reverse().map(toChat) });
+        socket.emit('chat:pins', { roomId, pins: await roomPins(roomId) });
         socket.emit('board:history', {
           roomId,
           strokes: strokes.reverse().map((s) => ({
@@ -193,6 +228,7 @@ export function registerSockets(io: IO) {
             color: s.color,
             width: s.width,
             points: s.points.map((p) => ({ x: p.x ?? 0, y: p.y ?? 0 })),
+            ...ringsOf(s),
             ...(s.locked ? { locked: true } : {}),
           })),
         });
@@ -276,6 +312,7 @@ export function registerSockets(io: IO) {
       const msg = await Message.findOneAndDelete({ _id: messageId, roomId, ...(me.isAdmin ? {} : { authorId: me.publicId }) }).lean();
       if (!msg) return;
       io.to(roomId).emit('chat:removed', { roomId, messageId });
+      if ((await Pin.deleteMany({ roomId, messageId })).deletedCount) await broadcastPins(roomId);
       const self = msg.authorId === me.publicId;
       const what = msg.text || (msg.drawing?.length ? '[drawing]' : '');
       audit('chat-deleted', {
@@ -311,7 +348,63 @@ export function registerSockets(io: IO) {
         );
       await msg.save();
       io.to(roomId).emit('chat:edited', toChat(msg.toObject()));
+      if (await Pin.exists({ roomId, messageId })) await broadcastPins(roomId);
       audit('chat-edited', { actor: me, roomId, detail: `“${previous}” → “${clean}”` });
+    });
+
+    /**
+     * Pins. Anyone in the room can pin for PIN_DURATIONS (admins also ADMIN_PIN_DURATIONS).
+     * At most MAX_PINS_PER_ROOM per room, and one per person per room (pinning again moves your pin).
+     * Re-pinning an already pinned message changes its timer, if you pinned it (or you're an admin).
+     */
+    socket.on('chat:pin', async ({ roomId, messageId, minutes }) => {
+      const me = requireMe();
+      if (!me || !inRoom(roomId) || typeof messageId !== 'string' || !MESSAGE_ID.test(messageId)) return;
+      const allowed: readonly number[] = me.isAdmin ? [...PIN_DURATIONS, ...ADMIN_PIN_DURATIONS] : PIN_DURATIONS;
+      if (!allowed.includes(minutes)) return socket.emit('error:message', 'Pick how long to pin it for.');
+      const now = Date.now();
+      if (now - socket.data.lastPinAt < 5000) return socket.emit('error:message', 'Wait a few seconds before pinning again.');
+      socket.data.lastPinAt = now;
+      try {
+        if (!(await Message.exists({ _id: messageId, roomId }))) return socket.emit('error:message', 'That message is gone.');
+        const expiresAt = new Date(now + minutes * 60_000);
+        const live = await Pin.find({ roomId, expiresAt: { $gt: new Date() } }).lean();
+        const existing = live.find((p) => p.messageId === messageId);
+        if (existing) {
+          if (existing.pinnedById !== me.publicId && !me.isAdmin) return socket.emit('error:message', 'Already pinned by someone else.');
+          await Pin.updateOne({ _id: existing._id }, { $set: { expiresAt } });
+        } else {
+          // Your previous pin in this room makes way for the new one (admins can have several).
+          const mine = me.isAdmin ? [] : live.filter((p) => p.pinnedById === me.publicId);
+          if (live.length - mine.length >= MAX_PINS_PER_ROOM) {
+            return socket.emit('error:message', `This room already has ${MAX_PINS_PER_ROOM} pins. One has to end or be unpinned first.`);
+          }
+          if (mine.length) await Pin.deleteMany({ _id: { $in: mine.map((p) => p._id) } });
+          await Pin.deleteMany({ roomId, messageId }); // an expired leftover the TTL hasn't removed yet
+          await Pin.create({ roomId, messageId, pinnedById: me.publicId, pinnedByName: me.displayName, expiresAt });
+        }
+        await broadcastPins(roomId);
+        audit('chat-pinned', { actor: me, roomId, detail: `pinned a message for ${minutes >= 60 ? `${minutes / 60} h` : `${minutes} min`}` });
+      } catch (err) {
+        console.error('chat:pin', err);
+      }
+    });
+
+    socket.on('chat:unpin', async ({ roomId, messageId }) => {
+      const me = requireMe();
+      if (!me || !inRoom(roomId) || typeof messageId !== 'string' || !MESSAGE_ID.test(messageId)) return;
+      try {
+        const pin = await Pin.findOne({ roomId, messageId }).lean();
+        if (!pin) return;
+        const msg = await Message.findOne({ _id: messageId, roomId }, { authorId: 1 }).lean();
+        const may = me.isAdmin || pin.pinnedById === me.publicId || msg?.authorId === me.publicId;
+        if (!may) return socket.emit('error:message', 'Only whoever pinned it, the author, or an admin can unpin it.');
+        await Pin.deleteOne({ _id: pin._id });
+        await broadcastPins(roomId);
+        audit('chat-unpinned', { actor: me, roomId, detail: pin.pinnedById === me.publicId ? 'unpinned own pin' : `unpinned ${pin.pinnedByName}'s pin` });
+      } catch (err) {
+        console.error('chat:unpin', err);
+      }
     });
 
     socket.on('board:stroke', async ({ roomId, stroke }) => {
@@ -332,6 +425,7 @@ export function registerSockets(io: IO) {
         color: stroke.color,
         width: stroke.width,
         points: stroke.points.map(({ x, y }) => ({ x, y })),
+        ...ringsOf(stroke),
         ...(stroke.locked === true ? { locked: true } : {}),
       };
       socket.to(roomId).emit('board:stroke', { roomId, stroke: saved });
@@ -345,6 +439,7 @@ export function registerSockets(io: IO) {
           color: saved.color,
           width: saved.width,
           points: saved.points,
+          ...ringsOf(saved),
           locked: !!saved.locked,
         });
       } catch (err) {
@@ -382,6 +477,10 @@ export function registerSockets(io: IO) {
       for (const s of incoming) {
         const old = existing.get(s.id);
         if (!old) continue;
+        // A fill stays a fill with the same number of points (moving/resizing/rotating keeps its rings
+        // valid), and nothing else can turn into one.
+        if ((old.tool === 'fill') !== (s.tool === 'fill')) continue;
+        if (old.tool === 'fill' && s.points.length !== old.points.length) continue;
         const points = s.points.map(({ x, y }) => ({ x, y }));
         await StrokeModel.updateOne({ _id: old._id }, { $set: { points, tool: s.tool } });
         // Author, color, width and lock stay as they were: only the shape changes.
@@ -393,6 +492,7 @@ export function registerSockets(io: IO) {
           color: old.color,
           width: old.width,
           points,
+          ...ringsOf(old),
           ...(old.locked ? { locked: true } : {}),
         });
       }

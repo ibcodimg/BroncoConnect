@@ -313,6 +313,8 @@ const AUDIT_LABELS: Record<AuditType, string> = {
   'alert-deleted': '🗑 Alert removed',
   'chat-deleted': '🗑 Message deleted',
   'chat-purged': '🧹 Chatroom purged',
+  'chat-pinned': '📌 Message pinned',
+  'chat-unpinned': '📌 Message unpinned',
   report: '⚑ Report sent',
   'report-resolved': '✅ Report resolved',
   suggestion: '💡 Suggestion',

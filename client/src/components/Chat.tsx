@@ -1,7 +1,8 @@
 import { graphMessage, parseFunctionSet, splitGraphMessage } from '@shared/graph';
 import { completeMention, mentionQuery, mentions as textMentions, splitMentions } from '@shared/mentions';
-import type { ChatMessage, Stroke } from '@shared/types';
+import { ADMIN_PIN_DURATIONS, PIN_DURATIONS, type ChatMessage, type PinnedMessage, type Stroke } from '@shared/types';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { endsIn } from '../lib/live';
 import { useMutes } from '../lib/mutes';
 import DrawingCard from './DrawingCard';
 import GraphCard from './GraphCard';
@@ -33,12 +34,22 @@ interface Props {
   onAddGraph?: (exprs: string[]) => void;
   /** Copy a drawing shared in chat onto your personal board. */
   onCopyDrawing?: (strokes: Stroke[]) => void;
+  pins?: PinnedMessage[];
+  onPin?: (messageId: string, minutes: number) => void;
+  onUnpin?: (messageId: string) => void;
 }
 
-const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-const preview = (m: ChatMessage) => (m.text.trim() || (m.drawing?.length ? '🖼 Drawing' : '')).slice(0, 140);
+const pinLength = (m: number) => (m < 60 ? `${m} min` : m < 1440 ? `${m / 60} h` : m < 10080 ? `${m / 1440} day` : '1 week');
 
-export default function Chat({ roomId, messages, myId, isAdmin, people = [], onSend, onDelete, onEdit, onAddGraph, onCopyDrawing }: Props) {
+const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+/** One-line summary of a message (reply quotes, pins, reports). */
+const preview = (m: ChatMessage) => {
+  const graph = m.text ? splitGraphMessage(m.text) : null;
+  const text = graph ? `${graph.caption} 📈 graph`.trim() : m.text.trim();
+  return [text, m.drawing?.length ? '🖼 Drawing' : ''].filter(Boolean).join(' ').slice(0, 140);
+};
+
+export default function Chat({ roomId, messages, myId, isAdmin, people = [], onSend, onDelete, onEdit, onAddGraph, onCopyDrawing, pins = [], onPin, onUnpin }: Props) {
   const [text, setText] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -47,6 +58,9 @@ export default function Chat({ roomId, messages, myId, isAdmin, people = [], onS
   /** Functions pasted into the message box, waiting to be sent as a graph. */
   const [pendingGraph, setPendingGraph] = useState<string[] | null>(null);
   const [reporting, setReporting] = useState<ReportableMessage | null>(null);
+  const [pinning, setPinning] = useState<string | null>(null);
+  const [pinsOpen, setPinsOpen] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   const [suggest, setSuggest] = useState<{ start: number; caret: number; options: Person[]; index: number } | null>(null);
   const list = useRef<HTMLOListElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -54,6 +68,16 @@ export default function Chat({ roomId, messages, myId, isAdmin, people = [], onS
   const { isMuted } = useMutes();
 
   const shown = messages.filter((m) => !isMuted(m.author.publicId, 'text', roomId));
+
+  // Pins count down; ones that ended disappear without waiting for the server.
+  useEffect(() => {
+    if (!pins.length) return;
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, [pins.length]);
+  const livePins = pins.filter((p) => Date.parse(p.expiresAt) > now && !isMuted(p.message.author.publicId, 'text', roomId));
+  const pinOf = (id: string) => livePins.find((p) => p.message.id === id);
+  const canUnpin = (p: PinnedMessage) => !!isAdmin || p.pinnedBy.publicId === myId || p.message.author.publicId === myId;
   const hiddenCount = messages.length - shown.length;
 
   // Everyone you could @mention here: people in the room plus recent authors (not yourself).
@@ -152,12 +176,36 @@ export default function Chat({ roomId, messages, myId, isAdmin, people = [], onS
 
   return (
     <section className="chat">
+      {livePins.length > 0 && (
+        <div className={`pin-bar ${pinsOpen ? 'open' : ''}`}>
+          {(pinsOpen ? livePins : livePins.slice(0, 1)).map((p) => (
+            <div key={p.message.id} className="pin-item">
+              <button className="pin-text" onClick={() => jumpTo(p.message.id)} title="Show this message in the chat">
+                📌 <strong>{p.message.author.displayName}:</strong> {preview(p.message)}
+              </button>
+              <small className="hint pin-meta">
+                {pinsOpen && <>pinned by {p.pinnedBy.publicId === myId ? 'you' : p.pinnedBy.displayName} · </>}
+                {endsIn(p.expiresAt, now)}
+              </small>
+              {pinsOpen && canUnpin(p) && onUnpin && (
+                <button className="link small-link" onClick={() => onUnpin(p.message.id)}>
+                  Unpin
+                </button>
+              )}
+            </div>
+          ))}
+          <button className="link pin-toggle" onClick={() => setPinsOpen((v) => !v)} aria-expanded={pinsOpen}>
+            {pinsOpen ? 'Less ▴' : livePins.length > 1 ? `+${livePins.length - 1} more ▾` : 'Details ▾'}
+          </button>
+        </div>
+      )}
       <ol ref={list} className="messages" aria-live="polite">
         {shown.length === 0 && <li className="empty">No messages yet. Say hi 👋</li>}
         {shown.map((m) => {
           const mine = m.author.publicId === myId;
           const forMe = !mine && (m.mentions?.some((p) => p.publicId === myId) || m.replyTo?.authorId === myId);
           const isEditing = editing === m.id;
+          const pin = pinOf(m.id);
           return (
             <li
               key={m.id}
@@ -173,6 +221,11 @@ export default function Chat({ roomId, messages, myId, isAdmin, people = [], onS
               <UserName className="author" publicId={m.author.publicId} name={m.author.displayName} roomId={roomId} />
               <time dateTime={m.createdAt}>{time(m.createdAt)}</time>
               <EditedTag editedAt={m.editedAt} />
+              {pin && (
+                <span className="pinned-tag" title={`Pinned by ${pin.pinnedBy.displayName} · ${endsIn(pin.expiresAt, now)}`}>
+                  📌
+                </span>
+              )}
 
               {m.replyTo && (
                 <button
@@ -199,11 +252,47 @@ export default function Chat({ roomId, messages, myId, isAdmin, people = [], onS
 
               {history.isOpen(m.id) && <Versions edits={m.edits} />}
 
+              {selected === m.id && pinning === m.id && onPin && (
+                <div className="pin-choices">
+                  <span className="hint">Pin for</span>
+                  {[...PIN_DURATIONS, ...(isAdmin ? ADMIN_PIN_DURATIONS : [])].map((min) => (
+                    <button
+                      key={min}
+                      className="small"
+                      onClick={() => {
+                        onPin(m.id, min);
+                        setPinning(null);
+                        setSelected(null);
+                      }}
+                    >
+                      {pinLength(min)}
+                    </button>
+                  ))}
+                  <small className="hint">· one pin per person, 3 per room</small>
+                </div>
+              )}
+
               {selected === m.id && !isEditing && (
                 <div className="msg-actions">
                   <button className="link" onClick={() => startReply(m)}>
                     ↩ Reply
                   </button>
+                  {onPin && (!pin || pin.pinnedBy.publicId === myId || isAdmin) && (
+                    <button className="link" onClick={() => setPinning((v) => (v === m.id ? null : m.id))} aria-expanded={pinning === m.id}>
+                      📌 {pin ? 'Change pin' : 'Pin'}
+                    </button>
+                  )}
+                  {pin && onUnpin && canUnpin(pin) && (
+                    <button
+                      className="link"
+                      onClick={() => {
+                        onUnpin(m.id);
+                        setSelected(null);
+                      }}
+                    >
+                      Unpin
+                    </button>
+                  )}
                   {mine && (
                     <button
                       className="link"

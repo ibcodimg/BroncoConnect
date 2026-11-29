@@ -140,6 +140,8 @@ export const AUDIT_TYPES = [
   'chat-edited',
   'chat-deleted',
   'chat-purged',
+  'chat-pinned',
+  'chat-unpinned',
   'alert-posted',
   'alert-reply',
   'alert-deleted',
@@ -291,6 +293,21 @@ export interface ChatMessage {
   drawing?: Stroke[];
 }
 
+// ---- Pinned chat messages ----
+
+/** Minutes a pin can last. Everyone gets the first list; admins also get the second. */
+export const PIN_DURATIONS = [15, 60, 180] as const;
+export const ADMIN_PIN_DURATIONS = [1440, 10080] as const;
+export const MAX_PINS_PER_ROOM = 3;
+
+export interface PinnedMessage {
+  roomId: string;
+  message: ChatMessage;
+  pinnedBy: { publicId: string; displayName: string };
+  pinnedAt: string;
+  expiresAt: string;
+}
+
 export interface ReplyRef {
   id: string;
   authorId: string;
@@ -342,7 +359,8 @@ export interface Point {
 }
 
 /** Tools that create strokes. (Select and eraser are board modes, not stroke types.) */
-export type Tool = 'pen' | 'line' | 'rect' | 'ellipse';
+/** 'fill' is the paint bucket: a filled area (see shared/fill.ts). */
+export type Tool = 'pen' | 'line' | 'rect' | 'ellipse' | 'fill';
 
 export interface Stroke {
   id: string;
@@ -355,6 +373,8 @@ export interface Stroke {
   points: Point[];
   /** "Unerasable" ink on the collaborative board: only the author (or an admin) can erase it. */
   locked?: boolean;
+  /** Fills only: where each ring after the first starts in `points` (outer edge + holes). */
+  rings?: number[];
 }
 
 export const BOARD_WIDTH = 1600;
@@ -374,6 +394,10 @@ export interface ClientToServerEvents {
   'room:leave': (payload: { roomId: string }) => void;
   /** replyTo: a message id in the same room. mentions: publicIds whose @name appears in the text. */
   'chat:send': (payload: { roomId: string; text: string; replyTo?: string; mentions?: string[]; drawing?: Stroke[] }) => void;
+  /** Pin a message to the top of the room for a while (see PIN_DURATIONS). */
+  'chat:pin': (payload: { roomId: string; messageId: string; minutes: number }) => void;
+  /** Unpin: whoever pinned it, the message's author, or an admin. */
+  'chat:unpin': (payload: { roomId: string; messageId: string }) => void;
   /** Delete a message: your own, or any message if you're an admin. */
   'chat:delete': (payload: { roomId: string; messageId: string }) => void;
   /** Edit your own message. The previous text is kept as an earlier version. */
@@ -395,6 +419,8 @@ export interface ServerToClientEvents {
   'room:presence': (presence: RoomPresence) => void;
   'chat:history': (payload: { roomId: string; messages: ChatMessage[] }) => void;
   'chat:message': (message: ChatMessage) => void;
+  /** The room's current pins (sent on join and whenever they change). */
+  'chat:pins': (payload: { roomId: string; pins: PinnedMessage[] }) => void;
   'mention:new': (notice: MentionNotice) => void;
   'alert:new': (alert: CampusAlert) => void;
   'alert:updated': (alert: CampusAlert) => void;

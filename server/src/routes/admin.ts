@@ -16,6 +16,7 @@ import { Suggestion } from '../models/Suggestion';
 import { Ban } from '../models/Ban';
 import { Report } from '../models/Report';
 import { User, displayNameOf } from '../models/User';
+import { Pin } from '../models/Pin';
 
 export const adminRouter = Router();
 adminRouter.use(requireUser);
@@ -157,6 +158,7 @@ adminRouter.delete('/rooms/:roomId/messages', async (req, res, next) => {
     const { roomId } = req.params;
     if (roomId !== 'all' && !findRoom(roomId)) return res.status(404).json({ error: 'Unknown room' });
     const { deletedCount } = await Message.deleteMany(roomId === 'all' ? {} : { roomId });
+    await Pin.deleteMany(roomId === 'all' ? {} : { roomId });
     emitToRoom(roomId, 'chat:cleared', { roomId });
     const admin = currentUser(res);
     audit('chat-purged', {

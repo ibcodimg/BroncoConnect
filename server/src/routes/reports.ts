@@ -88,7 +88,9 @@ async function recentDrawings(publicId: string) {
       tool: s.tool as Stroke['tool'],
       color: s.color,
       width: s.width,
-      points: step > 1 ? pts.filter((_, i) => i % step === 0 || i === pts.length - 1) : pts,
+      // Fills are kept whole (thinning would break their rings); they're already simplified.
+      points: step > 1 && s.tool !== 'fill' ? pts.filter((_, i) => i % step === 0 || i === pts.length - 1) : pts,
+      ...(s.tool === 'fill' && s.rings?.length ? { rings: [...s.rings] } : {}),
     };
     byRoom.set(s.roomId, [...(byRoom.get(s.roomId) ?? []), stroke]);
   }
@@ -145,6 +147,7 @@ reportsRouter.post('/', async (req, res, next) => {
           color: d.color ?? '#000',
           width: d.width ?? 2,
           points: d.points.map((p) => ({ x: p.x ?? 0, y: p.y ?? 0 })),
+          ...(d.rings?.length ? { rings: [...d.rings] } : {}),
         }));
       } else {
         const dm = await DirectMessage.findById(message.id).lean();

@@ -1,7 +1,7 @@
 import { findRoom, roomKicker } from '@shared/buildings';
 import { shrinkDrawing } from '@shared/drawing';
 import { graphMessage } from '@shared/graph';
-import type { ChatMessage, RoomPresence, Stroke } from '@shared/types';
+import type { ChatMessage, PinnedMessage, RoomPresence, Stroke } from '@shared/types';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import Chat from '../components/Chat';
@@ -90,6 +90,7 @@ function Room({ roomId }: { roomId: string }) {
   const { me, connected } = useSession();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [shared, setShared] = useState<Stroke[]>([]);
+  const [pins, setPins] = useState<PinnedMessage[]>([]);
   const [presence, setPresence] = useState<RoomPresence | null>(null);
   const [personal, setPersonal] = usePersonalBoard(roomId);
   const [notice, setNotice] = useState<string | null>(null);
@@ -117,7 +118,12 @@ function Room({ roomId }: { roomId: string }) {
     const onMessageEdited = (m: ChatMessage) => mine(m) && setMessages((prev) => prev.map((x) => (x.id === m.id ? m : x)));
     const onMessageRemoved = (p: { roomId: string; messageId: string }) =>
       mine(p) && setMessages((prev) => prev.filter((m) => m.id !== p.messageId));
-    const onCleared = (p: { roomId: string }) => (p.roomId === 'all' || mine(p)) && setMessages([]);
+    const onCleared = (p: { roomId: string }) => {
+      if (p.roomId !== 'all' && !mine(p)) return;
+      setMessages([]);
+      setPins([]);
+    };
+    const onPins = (p: { roomId: string; pins: PinnedMessage[] }) => mine(p) && setPins(p.pins);
     const onUpdated = (p: { roomId: string; strokes: Stroke[] }) => {
       if (!mine(p)) return;
       const byId = new Map(p.strokes.map((s) => [s.id, s]));
@@ -140,6 +146,7 @@ function Room({ roomId }: { roomId: string }) {
     socket.on('chat:removed', onMessageRemoved);
     socket.on('chat:edited', onMessageEdited);
     socket.on('chat:cleared', onCleared);
+    socket.on('chat:pins', onPins);
     socket.on('error:message', onError);
     socket.emit('room:join', { roomId });
 
@@ -155,6 +162,7 @@ function Room({ roomId }: { roomId: string }) {
       socket.off('chat:removed', onMessageRemoved);
       socket.off('chat:edited', onMessageEdited);
       socket.off('chat:cleared', onCleared);
+      socket.off('chat:pins', onPins);
       socket.off('error:message', onError);
     };
   }, [room, roomId, myPublicId, connected]);
@@ -210,6 +218,9 @@ function Room({ roomId }: { roomId: string }) {
           myId={myId}
           isAdmin={me.isAdmin}
           people={presence?.users ?? []}
+          pins={pins}
+          onPin={(messageId, minutes) => socket.emit('chat:pin', { roomId, messageId, minutes })}
+          onUnpin={(messageId) => socket.emit('chat:unpin', { roomId, messageId })}
           onSend={(m) => socket.emit('chat:send', { roomId, ...m })}
           onDelete={(messageId) => socket.emit('chat:delete', { roomId, messageId })}
           onEdit={(messageId, text) => socket.emit('chat:edit', { roomId, messageId, text })}

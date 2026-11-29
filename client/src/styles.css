@@ -599,3 +599,15 @@ button.small { padding: 0.25rem 0.55rem; font-size: 0.85rem; }
   .reply-quote { font-size: 0.8rem; }
   .toasts { bottom: 0.6rem; }
 }
+
+/* ---- Pinned messages ---- */
+.pin-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.5rem; padding: 0.35rem 0.6rem; background: #fff8e6; border-bottom: 1px solid #f0d27a; font-size: 0.9rem; }
+.pin-bar.open { flex-direction: column; align-items: stretch; }
+.pin-item { display: flex; align-items: center; gap: 0.4rem; min-width: 0; flex: 1 1 auto; }
+.pin-bar.open .pin-item { padding: 0.2rem 0; border-bottom: 1px dashed #f0d27a; }
+.pin-text { flex: 1; min-width: 0; text-align: left; border: none; background: none; padding: 0.15rem 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.pin-bar.open .pin-text { white-space: normal; }
+.pin-meta { white-space: nowrap; }
+.pin-toggle { align-self: flex-end; font-size: 0.85rem; text-decoration: none; white-space: nowrap; }
+.pinned-tag { margin-left: 0.3rem; font-size: 0.8rem; }
+.pin-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin-top: 0.3rem; }
