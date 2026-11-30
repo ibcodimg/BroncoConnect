@@ -698,3 +698,22 @@ button.small { padding: 0.25rem 0.55rem; font-size: 0.85rem; }
 @media (hover: none), (pointer: coarse) {
   .tool-key, .keys-button { display: none; }
 }
+
+/* ---- Suggestion replies & statuses ---- */
+.my-suggestions { list-style: none; margin: 0.6rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.7rem; max-height: 60vh; overflow: auto; }
+.my-suggestions > li { border: 1px solid var(--line); border-radius: 10px; padding: 0.6rem 0.75rem; }
+.my-suggestion-meta { margin: 0 0 0.3rem; display: flex; align-items: center; gap: 0.5rem; }
+.my-suggestions blockquote, .admin-suggestion blockquote { margin: 0.2rem 0 0.4rem; }
+.suggestion-reply { margin: 0.35rem 0 0 0.6rem; padding: 0.35rem 0.6rem; border-left: 3px solid var(--green); background: #f2f6f3; border-radius: 0 6px 6px 0; }
+.suggestion-reply p { margin: 0.15rem 0 0; }
+.suggestion-reply-form { margin-top: 0.5rem; display: flex; flex-direction: column; gap: 0.35rem; }
+.suggestion-reply-form textarea { width: 100%; font: inherit; padding: 0.4rem; border: 1px solid var(--line); border-radius: 8px; resize: vertical; }
+.suggestion-reply-form .row { gap: 0.6rem; align-items: center; flex-wrap: wrap; }
+.chip.status-open { background: #eaf2fb; }
+.chip.status-planned { background: #f3ecfa; }
+.chip.status-in-progress { background: #fff4d6; }
+.chip.status-resolved { background: #e3f4e8; }
+.chip.status-declined { background: #f1f1f1; }
+.header-actions button { position: relative; }
+.header-actions .badge { position: absolute; top: -6px; right: -6px; }
+.segmented .badge { margin-left: 0.3rem; }

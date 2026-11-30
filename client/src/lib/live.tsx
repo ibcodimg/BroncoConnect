@@ -1,5 +1,5 @@
-import type { Announcement, CampusAlert, MentionNotice } from '@shared/types';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { SUGGESTION_STATUS_LABELS, type Announcement, type CampusAlert, type MentionNotice, type MySuggestion } from '@shared/types';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from './api';
 import { useMutes } from './mutes';
 import { useSession } from './session';
@@ -12,7 +12,7 @@ import { socket } from './socket';
 
 export interface Toast {
   id: string;
-  kind: 'alert' | 'mention' | 'announcement';
+  kind: 'alert' | 'mention' | 'announcement' | 'suggestion';
   title: string;
   text: string;
   /** Where "Open" goes (mentions). */
@@ -20,7 +20,7 @@ export interface Toast {
   alertId?: string;
 }
 
-type Panel = 'alerts' | 'mentions' | null;
+type Panel = 'alerts' | 'mentions' | 'suggestions' | null;
 
 interface Live {
   alerts: CampusAlert[];
@@ -39,6 +39,11 @@ interface Live {
   /** Announcements posted since you last opened the Announcements page. */
   unseenAnnouncements: number;
   markAnnouncementsSeen: () => void;
+  /** Your suggestions, and how many got an admin reply or status change you haven't looked at. */
+  mySuggestions: MySuggestion[];
+  unseenSuggestions: number;
+  markSuggestionsSeen: () => void;
+  refreshMySuggestions: () => void;
 }
 
 const LiveContext = createContext<Live>({
@@ -55,6 +60,10 @@ const LiveContext = createContext<Live>({
   removeAlert: () => {},
   unseenAnnouncements: 0,
   markAnnouncementsSeen: () => {},
+  mySuggestions: [],
+  unseenSuggestions: 0,
+  markSuggestionsSeen: () => {},
+  refreshMySuggestions: () => {},
 });
 
 const SEEN_KEY = 'broncoconnect:mentionsSeenAt';
@@ -75,7 +84,16 @@ const readAnnSeen = () => {
   }
 };
 
-const TOAST_MS = { alert: 20_000, mention: 10_000, announcement: 15_000 };
+const SUG_SEEN_KEY = 'broncoconnect:suggestionsSeenAt';
+const readSugSeen = () => {
+  try {
+    return localStorage.getItem(SUG_SEEN_KEY) ?? '';
+  } catch {
+    return '';
+  }
+};
+
+const TOAST_MS = { alert: 20_000, mention: 10_000, announcement: 15_000, suggestion: 15_000 };
 
 export function LiveProvider({ children }: { children: ReactNode }) {
   const { me } = useSession();
@@ -90,6 +108,13 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   const [now, setNow] = useState(() => Date.now());
   const [announcementTimes, setAnnouncementTimes] = useState<string[]>([]);
   const [annSeenAt, setAnnSeenAt] = useState(readAnnSeen);
+  const [mySuggestions, setMySuggestions] = useState<MySuggestion[]>([]);
+  const [sugSeenAt, setSugSeenAt] = useState(readSugSeen);
+  const mySuggestionsRef = useRef(mySuggestions);
+  mySuggestionsRef.current = mySuggestions;
+  const refreshMySuggestions = useCallback(() => {
+    api.mySuggestions().then(setMySuggestions).catch(() => {});
+  }, []);
 
   // Expired alerts drop off on their own.
   useEffect(() => {
@@ -101,11 +126,12 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     if (!myId) return;
     api.alerts().then(setAlerts).catch(() => {});
     api.mentions().then(setMentions).catch(() => {});
+    refreshMySuggestions();
     api
       .announcements()
       .then((list) => setAnnouncementTimes(list.map((a) => a.createdAt)))
       .catch(() => {});
-  }, [myId]);
+  }, [myId, refreshMySuggestions]);
 
   const pushToast = useCallback((t: Toast) => {
     setToasts((prev) => [t, ...prev.filter((x) => x.id !== t.id)].slice(0, 3));
@@ -137,12 +163,26 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       if (window.location.pathname !== '/announcements')
         pushToast({ id: `ann-${a.id}`, kind: 'announcement', title: '📢 New announcement', text: a.title, to: '/announcements' });
     };
+    const onSuggestion = (s: MySuggestion) => {
+      const before = mySuggestionsRef.current.find((x) => x.id === s.id);
+      setMySuggestions((prev) => (prev.some((x) => x.id === s.id) ? prev.map((x) => (x.id === s.id ? s : x)) : [s, ...prev]));
+      const reply = s.replies.length > (before?.replies.length ?? 0) ? s.replies[s.replies.length - 1] : null;
+      if (!reply && before?.status === s.status) return; // e.g. a reply was removed
+      pushToast({
+        id: `sug-${s.id}-${s.updatedByAdminAt ?? ''}`,
+        kind: 'suggestion',
+        title: reply ? `💡 ${reply.authorName} (admin) replied to your suggestion` : '💡 Your suggestion was updated',
+        text: reply ? reply.text : `Status: ${SUGGESTION_STATUS_LABELS[s.status]}`,
+      });
+    };
+    socket.on('suggestion:updated', onSuggestion);
     socket.on('announcement:new', onAnnouncement);
     socket.on('alert:new', onNew);
     socket.on('alert:updated', upsertAlert);
     socket.on('alert:removed', onRemoved);
     socket.on('mention:new', onMention);
     return () => {
+      socket.off('suggestion:updated', onSuggestion);
       socket.off('announcement:new', onAnnouncement);
       socket.off('alert:new', onNew);
       socket.off('alert:updated', upsertAlert);
@@ -171,6 +211,16 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const markSuggestionsSeen = useCallback(() => {
+    const at = new Date().toISOString();
+    setSugSeenAt(at);
+    try {
+      localStorage.setItem(SUG_SEEN_KEY, at);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
   const value = useMemo<Live>(() => {
     const active = alerts.filter((a) => Date.parse(a.expiresAt) > now && !isMuted(a.author.publicId, 'text', 'alerts'));
     return {
@@ -190,8 +240,12 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       removeAlert,
       unseenAnnouncements: announcementTimes.filter((t) => t > annSeenAt).length,
       markAnnouncementsSeen,
+      mySuggestions,
+      unseenSuggestions: mySuggestions.filter((s) => s.updatedByAdminAt && s.updatedByAdminAt > sugSeenAt).length,
+      markSuggestionsSeen,
+      refreshMySuggestions,
     };
-  }, [alerts, now, isMuted, mentions, seenAt, markMentionsSeen, toasts, panel, focusAlertId, upsertAlert, removeAlert, announcementTimes, annSeenAt, markAnnouncementsSeen]);
+  }, [alerts, now, isMuted, mentions, seenAt, markMentionsSeen, toasts, panel, focusAlertId, upsertAlert, removeAlert, announcementTimes, annSeenAt, markAnnouncementsSeen, mySuggestions, sugSeenAt, markSuggestionsSeen, refreshMySuggestions]);
 
   return <LiveContext.Provider value={value}>{children}</LiveContext.Provider>;
 }

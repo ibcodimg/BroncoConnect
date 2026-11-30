@@ -21,6 +21,7 @@ import { tutoringRouter } from './routes/tutoring';
 import { alertsRouter } from './routes/alerts';
 import { announcementsRouter } from './routes/announcements';
 import { seedAnnouncements } from './seed/announcements';
+import { runMigrations } from './seed/migrations';
 import { mentionsRouter } from './routes/mentions';
 import { usersRouter } from './routes/users';
 import { registerSockets, type SocketData } from './sockets';
@@ -78,6 +79,7 @@ async function main() {
   console.log(`MongoDB connected (db: ${config.mongoDb})`);
   // Announcements posted from the code; a failure here shouldn't keep the site down.
   await seedAnnouncements().catch((err) => console.error('seedAnnouncements', err));
+  await runMigrations().catch((err) => console.error('runMigrations', err));
   httpServer.listen(config.port, () => {
     console.log(`BroncoConnect server on http://localhost:${config.port}`);
   });

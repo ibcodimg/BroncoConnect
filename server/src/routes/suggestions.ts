@@ -1,11 +1,21 @@
 import { Router } from 'express';
 import { currentUser, requireUser } from '../lib/auth';
 import { audit } from '../lib/audit';
-import { Suggestion } from '../models/Suggestion';
+import { Suggestion, toMySuggestion } from '../models/Suggestion';
 import { displayNameOf } from '../models/User';
 
 export const suggestionsRouter = Router();
 suggestionsRouter.use(requireUser);
+
+/** Your own suggestions, with admin replies and statuses (newest first). */
+suggestionsRouter.get('/mine', async (_req, res, next) => {
+  try {
+    const list = await Suggestion.find({ authorId: currentUser(res).publicId }).sort({ createdAt: -1 }).limit(50).lean();
+    res.json(list.map(toMySuggestion));
+  } catch (err) {
+    next(err);
+  }
+});
 
 suggestionsRouter.post('/', async (req, res, next) => {
   try {

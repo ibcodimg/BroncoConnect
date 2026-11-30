@@ -21,7 +21,7 @@ import TutoringPage from './pages/TutoringPage';
 
 function Header() {
   const { me, unreadDms, setUnreadDms } = useSession();
-  const { unseenAnnouncements } = useLive();
+  const { unseenAnnouncements, unseenSuggestions } = useLive();
   const myId = me?.publicId;
   const { pathname } = useLocation();
   // Small screens: the nav lives behind a ☰ button. Close it whenever the page changes.
@@ -45,7 +45,9 @@ function Header() {
       <LiveButtons />
       <button className="menu-toggle" onClick={() => setMenuOpen((v) => !v)} aria-expanded={menuOpen} aria-label="Menu">
         {menuOpen ? '✕' : '☰'}
-        {!menuOpen && unreadDms + unseenAnnouncements > 0 && <span className="badge">{unreadDms + unseenAnnouncements}</span>}
+        {!menuOpen && unreadDms + unseenAnnouncements + unseenSuggestions > 0 && (
+          <span className="badge">{unreadDms + unseenAnnouncements + unseenSuggestions}</span>
+        )}
       </button>
       <div className="header-menu">
       <nav>

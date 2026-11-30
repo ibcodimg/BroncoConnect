@@ -1,5 +1,18 @@
 import { ALL_ROOMS, findRoom, roomTag } from '@shared/buildings';
-import { AUDIT_TYPES, type AdminStats, type AuditType, type AuditView, type BanView, type ReportView, type RoomMessageCount, type SuggestionView } from '@shared/types';
+import {
+  AUDIT_TYPES,
+  SUGGESTION_REPLY_MAX,
+  SUGGESTION_STATUS_LABELS,
+  SUGGESTION_STATUSES,
+  type AdminStats,
+  type AuditType,
+  type AuditView,
+  type BanView,
+  type ReportView,
+  type RoomMessageCount,
+  type SuggestionStatus,
+  type SuggestionView,
+} from '@shared/types';
 import StrokePreview from '../components/StrokePreview';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -308,6 +321,8 @@ function Overview() {
 const AUDIT_LABELS: Record<AuditType, string> = {
   'chat-message': '💬 Message sent',
   'chat-edited': '✏️ Message edited',
+  'suggestion-replied': '💡 Suggestion reply',
+  'suggestion-status': '💡 Suggestion status',
   'announcement-posted': '📢 Announcement posted',
   'announcement-edited': '📢 Announcement edited',
   'announcement-deleted': '📢 Announcement deleted',
@@ -434,41 +449,110 @@ function AuditLog() {
   );
 }
 
+function SuggestionItem({ s, onChanged }: { s: SuggestionView; onChanged: () => void }) {
+  const [reply, setReply] = useState('');
+  const [status, setStatus] = useState<SuggestionStatus>(s.status);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const send = async (change: { text?: string; status?: SuggestionStatus }) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.admin.updateSuggestion(s.id, change);
+      setReply('');
+      onChanged();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <li className="admin-suggestion">
+      <p>
+        💡 <UserName publicId={s.author.publicId} name={s.author.displayName} /> · {fmt(s.createdAt)}{' '}
+        <span className={`chip status-${s.status}`}>{SUGGESTION_STATUS_LABELS[s.status]}</span>
+      </p>
+      <blockquote className="prewrap">{s.text}</blockquote>
+      {s.replies.map((r) => (
+        <div key={r.id} className="suggestion-reply">
+          <small>
+            🛡 <strong>{r.authorName}</strong> · {fmt(r.createdAt)}
+            <button
+              className="link small-link"
+              onClick={async () => {
+                if (!window.confirm('Delete this reply?')) return;
+                await api.admin.deleteSuggestionReply(s.id, r.id);
+                onChanged();
+              }}
+            >
+              🗑
+            </button>
+          </small>
+          <p className="prewrap">{r.text}</p>
+        </div>
+      ))}
+      <form
+        className="suggestion-reply-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          send({ ...(reply.trim() ? { text: reply.trim() } : {}), ...(status !== s.status ? { status } : {}) });
+        }}
+      >
+        <textarea
+          value={reply}
+          onChange={(e) => setReply(e.target.value)}
+          rows={2}
+          maxLength={SUGGESTION_REPLY_MAX}
+          placeholder="Reply to them (they get a notification)…"
+          aria-label="Reply"
+        />
+        <div className="row">
+          <label>
+            Status{' '}
+            <select value={status} onChange={(e) => setStatus(e.target.value as SuggestionStatus)}>
+              {SUGGESTION_STATUSES.map((st) => (
+                <option key={st} value={st}>
+                  {SUGGESTION_STATUS_LABELS[st]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button className="primary" type="submit" disabled={busy || (!reply.trim() && status === s.status)}>
+            {reply.trim() && status !== s.status ? 'Reply & update status' : reply.trim() ? 'Send reply' : 'Update status'}
+          </button>
+        </div>
+      </form>
+      {error && <p className="error">{error}</p>}
+    </li>
+  );
+}
+
 function Suggestions() {
-  const [status, setStatus] = useState<'open' | 'done'>('open');
-  const [items, setItems] = useState<SuggestionView[] | null>(null);
+  const [status, setStatus] = useState<SuggestionStatus | 'all'>('open');
+  const [data, setData] = useState<{ items: SuggestionView[]; counts: Partial<Record<SuggestionStatus, number>> } | null>(null);
   const load = useCallback(() => {
-    api.admin.suggestions(status).then(setItems).catch(() => setItems([]));
+    api.admin.suggestions(status).then(setData).catch(() => setData({ items: [], counts: {} }));
   }, [status]);
   useEffect(load, [load]);
+  const total = data ? Object.values(data.counts).reduce((a, b) => a + (b ?? 0), 0) : 0;
 
   return (
     <section>
-      <div className="row">
-        <label>
-          <input type="radio" checked={status === 'open'} onChange={() => setStatus('open')} /> New
-        </label>
-        <label>
-          <input type="radio" checked={status === 'done'} onChange={() => setStatus('done')} /> Done
-        </label>
+      <p className="hint">Replies and status changes notify the person who sent the suggestion.</p>
+      <div className="segmented" role="tablist">
+        {[...SUGGESTION_STATUSES, 'all' as const].map((st) => (
+          <button key={st} role="tab" aria-selected={status === st} className={status === st ? 'active' : ''} onClick={() => setStatus(st)}>
+            {st === 'all' ? 'All' : SUGGESTION_STATUS_LABELS[st]} ({st === 'all' ? total : data?.counts[st] ?? 0})
+          </button>
+        ))}
       </div>
-      {items?.length === 0 && <p className="hint">No {status === 'open' ? 'new' : 'finished'} suggestions.</p>}
+      {data?.items.length === 0 && <p className="hint">Nothing here.</p>}
       <ul className="report-list">
-        {items?.map((s) => (
-          <li key={s.id}>
-            <p>
-              💡 <UserName publicId={s.author.publicId} name={s.author.displayName} /> · {fmt(s.createdAt)}
-            </p>
-            <blockquote className="prewrap">{s.text}</blockquote>
-            <button
-              onClick={async () => {
-                await api.admin.setSuggestion(s.id, s.status === 'open' ? 'done' : 'reopen');
-                load();
-              }}
-            >
-              {s.status === 'open' ? 'Mark done' : 'Reopen'}
-            </button>
-          </li>
+        {data?.items.map((s) => (
+          <SuggestionItem key={`${s.id}-${s.status}-${s.replies.length}`} s={s} onChanged={load} />
         ))}
       </ul>
     </section>

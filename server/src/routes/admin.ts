@@ -1,18 +1,18 @@
 import { timingSafeEqual } from 'node:crypto';
 import { Router } from 'express';
 import { findRoom } from '../../../shared/buildings';
-import { AUDIT_TYPES, type AdminStats, type AuditType, type AuditView, type BanView, type ReportView, type RoomMessageCount, type Stroke, type SuggestionView } from '../../../shared/types';
+import { AUDIT_TYPES, type AdminStats, type AuditType, type AuditView, type BanView, type ReportView, type RoomMessageCount, type Stroke, type SuggestionView, SUGGESTION_REPLY_MAX, SUGGESTION_STATUS_LABELS, SUGGESTION_STATUSES, type SuggestionStatus } from '../../../shared/types';
 import { config } from '../config';
 import { currentUser, requireAdmin, requireUser } from '../lib/auth';
 import { findActiveBan } from '../lib/bans';
 import { escapeRegex, toPublicUser } from '../lib/people';
 import { audit } from '../lib/audit';
-import { emitToRoom, kickBanned, onlineCount } from '../lib/realtime';
+import { emitToRoom, emitToUser, kickBanned, onlineCount } from '../lib/realtime';
 import { AuditEvent } from '../models/AuditEvent';
 import { DirectMessage } from '../models/DirectMessage';
 import { Friendship } from '../models/Friendship';
 import { Message } from '../models/Message';
-import { Suggestion } from '../models/Suggestion';
+import { Suggestion, toMySuggestion } from '../models/Suggestion';
 import { Ban } from '../models/Ban';
 import { Report } from '../models/Report';
 import { User, displayNameOf } from '../models/User';
@@ -109,28 +109,74 @@ adminRouter.post('/reports/:id/:action(resolve|reopen)', async (req, res, next) 
 
 // ---- Suggestions ----
 
+const isStatus = (s: unknown): s is SuggestionStatus => SUGGESTION_STATUSES.includes(s as SuggestionStatus);
+
+/** ?status=open|planned|in-progress|resolved|declined|all → suggestions plus how many are in each status. */
 adminRouter.get('/suggestions', async (req, res, next) => {
   try {
-    const status = req.query.status === 'done' ? 'done' : 'open';
-    const list = await Suggestion.find({ status }).sort({ createdAt: -1 }).limit(300).lean();
+    const status = isStatus(req.query.status) || req.query.status === 'all' ? String(req.query.status) : 'open';
+    const list = await Suggestion.find(status === 'all' ? {} : { status }).sort({ createdAt: -1 }).limit(300).lean();
     const users = new Map((await User.find({ publicId: { $in: list.map((s) => s.authorId) } }).lean()).map((u) => [u.publicId, u]));
-    const result: SuggestionView[] = list.map((s) => ({
-      id: String(s._id),
-      text: s.text,
-      status: s.status as SuggestionView['status'],
-      createdAt: (s.createdAt ?? new Date()).toISOString(),
+    const items: SuggestionView[] = list.map((s) => ({
+      ...toMySuggestion(s),
       author: users.get(s.authorId) ? toPublicUser(users.get(s.authorId)!) : { publicId: s.authorId, displayName: '(deleted user)', majors: [], lookingFor: [] },
     }));
-    res.json(result);
+    const counts = Object.fromEntries(
+      (await Suggestion.aggregate<{ _id: string; n: number }>([{ $group: { _id: '$status', n: { $sum: 1 } } }])).map((c) => [c._id, c.n]),
+    );
+    res.json({ items, counts });
   } catch (err) {
     next(err);
   }
 });
 
-adminRouter.post('/suggestions/:id/:action(done|reopen)', async (req, res, next) => {
+/**
+ * Reply and/or change status: { text?, status? }. The author gets a live notification (and a badge
+ * on 💡 next time they visit).
+ */
+adminRouter.post('/suggestions/:id', async (req, res, next) => {
   try {
-    await Suggestion.updateOne({ _id: req.params.id }, { $set: { status: req.params.action === 'done' ? 'done' : 'open' } });
-    res.json({ ok: true });
+    if (!/^[a-f0-9]{24}$/.test(req.params.id)) return res.status(404).json({ error: 'Not found' });
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    const status = req.body?.status;
+    if (text.length > SUGGESTION_REPLY_MAX) return res.status(400).json({ error: `Keep replies under ${SUGGESTION_REPLY_MAX} characters` });
+    if (status !== undefined && !isStatus(status)) return res.status(400).json({ error: 'Unknown status' });
+    if (!text && status === undefined) return res.status(400).json({ error: 'Write a reply or pick a status' });
+
+    const doc = await Suggestion.findById(req.params.id);
+    if (!doc) return res.status(404).json({ error: 'Not found' });
+    const me = currentUser(res);
+    const actor = { publicId: me.publicId, displayName: displayNameOf(me) };
+    const statusChanged = status !== undefined && status !== (doc.status === 'done' ? 'resolved' : doc.status);
+    if (text) doc.replies.push({ authorId: me.publicId, authorName: displayNameOf(me), text });
+    if (statusChanged) doc.status = status;
+    if (!text && !statusChanged) return res.json(toMySuggestion(doc.toObject()));
+    doc.updatedByAdminAt = new Date();
+    await doc.save();
+
+    const view = toMySuggestion(doc.toObject());
+    emitToUser(doc.authorId, 'suggestion:updated', view);
+    const author = await User.findOne({ publicId: doc.authorId }).lean();
+    const target = { publicId: doc.authorId, displayName: author ? displayNameOf(author) : '(deleted user)' };
+    if (text) audit('suggestion-replied', { actor, target, detail: `on “${doc.text.slice(0, 80)}”: ${text}` });
+    if (statusChanged) audit('suggestion-status', { actor, target, detail: `“${doc.text.slice(0, 80)}” → ${SUGGESTION_STATUS_LABELS[status as SuggestionStatus]}` });
+    res.json(view);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Remove one of the admin replies (e.g. a typo). */
+adminRouter.delete('/suggestions/:id/replies/:replyId', async (req, res, next) => {
+  try {
+    const doc = /^[a-f0-9]{24}$/.test(req.params.id) ? await Suggestion.findById(req.params.id) : null;
+    const reply = doc?.replies.id(req.params.replyId);
+    if (!doc || !reply) return res.status(404).json({ error: 'Not found' });
+    reply.deleteOne();
+    await doc.save();
+    const view = toMySuggestion(doc.toObject());
+    emitToUser(doc.authorId, 'suggestion:updated', view);
+    res.json(view);
   } catch (err) {
     next(err);
   }

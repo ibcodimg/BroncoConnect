@@ -12,6 +12,8 @@ import type {
   FriendsList,
   Match,
   MentionNotice,
+  MySuggestion,
+  SuggestionStatus,
   PublicProfile,
   PublicUser,
   ReportReason,
@@ -110,6 +112,7 @@ export const api = {
   deleteAlert: (id: string) => request<{ ok: true }>(`/alerts/${id}`, json('DELETE')),
   deleteAlertReply: (id: string, replyId: string) => request<{ ok: true }>(`/alerts/${id}/replies/${replyId}`, json('DELETE')),
   suggest: (text: string) => request<{ ok: true }>('/suggestions', json('POST', { text })),
+  mySuggestions: () => request<MySuggestion[]>('/suggestions/mine'),
 
   admin: {
     claim: (token: string) => request<{ ok: true }>('/admin/claim', json('POST', { token })),
@@ -120,8 +123,11 @@ export const api = {
     ban: (b: { publicId: string; kind: 'user' | 'ip'; hours: number | null; reason?: string }) =>
       request<{ ok: true }>('/admin/bans', json('POST', b)),
     unban: (id: string) => request<{ ok: true }>(`/admin/bans/${id}`, json('DELETE')),
-    suggestions: (status: 'open' | 'done') => request<SuggestionView[]>(`/admin/suggestions?status=${status}`),
-    setSuggestion: (id: string, action: 'done' | 'reopen') => request<{ ok: true }>(`/admin/suggestions/${id}/${action}`, json('POST')),
+    suggestions: (status: SuggestionStatus | 'all') =>
+      request<{ items: SuggestionView[]; counts: Partial<Record<SuggestionStatus, number>> }>(`/admin/suggestions?status=${status}`),
+    updateSuggestion: (id: string, change: { text?: string; status?: SuggestionStatus }) =>
+      request<MySuggestion>(`/admin/suggestions/${id}`, json('POST', change)),
+    deleteSuggestionReply: (id: string, replyId: string) => request<MySuggestion>(`/admin/suggestions/${id}/replies/${replyId}`, json('DELETE')),
     rooms: () => request<RoomMessageCount[]>('/admin/rooms'),
     stats: () => request<AdminStats>('/admin/stats'),
     audit: (f: { types?: string[]; user?: string; roomId?: string; q?: string; before?: string }) => {

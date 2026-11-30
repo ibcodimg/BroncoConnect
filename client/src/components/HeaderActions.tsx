@@ -1,6 +1,7 @@
-import type { PublicUser, ReportReason } from '@shared/types';
+import { SUGGESTION_STATUS_LABELS, type PublicUser, type ReportReason } from '@shared/types';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api } from '../lib/api';
+import { useLive } from '../lib/live';
 import Portal from './Portal';
 
 const PERSON_REASONS: Record<Exclude<ReportReason, 'bug'>, string> = {
@@ -32,7 +33,42 @@ function Dialog({ title, onClose, children }: { title: string; onClose: () => vo
   );
 }
 
-function SuggestionDialog({ onClose }: { onClose: () => void }) {
+const shortDate = (iso: string) => new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' });
+
+/** Your suggestions with their status and any admin replies. */
+function MySuggestions() {
+  const { mySuggestions, markSuggestionsSeen, refreshMySuggestions } = useLive();
+  useEffect(() => {
+    refreshMySuggestions();
+  }, [refreshMySuggestions]);
+  useEffect(() => markSuggestionsSeen(), [mySuggestions, markSuggestionsSeen]);
+  if (!mySuggestions.length) return <p className="hint">You haven’t sent any suggestions yet.</p>;
+  return (
+    <ul className="my-suggestions">
+      {mySuggestions.map((s) => (
+        <li key={s.id}>
+          <p className="my-suggestion-meta">
+            <span className={`chip status-${s.status}`}>{SUGGESTION_STATUS_LABELS[s.status]}</span>
+            <small className="hint">sent {shortDate(s.createdAt)}</small>
+          </p>
+          <blockquote className="prewrap">{s.text}</blockquote>
+          {s.replies.map((r) => (
+            <div key={r.id} className="suggestion-reply">
+              <small>
+                🛡 <strong>{r.authorName}</strong> (admin) · {shortDate(r.createdAt)}
+              </small>
+              <p className="prewrap">{r.text}</p>
+            </div>
+          ))}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function SuggestionDialog({ onClose, startTab = 'new' }: { onClose: () => void; startTab?: 'new' | 'mine' }) {
+  const { mySuggestions, unseenSuggestions, refreshMySuggestions } = useLive();
+  const [tab, setTab] = useState<'new' | 'mine'>(startTab);
   const [text, setText] = useState('');
   const [state, setState] = useState<'idle' | 'sending' | 'sent'>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -44,6 +80,7 @@ function SuggestionDialog({ onClose }: { onClose: () => void }) {
     try {
       await api.suggest(text);
       setState('sent');
+      refreshMySuggestions();
     } catch (err) {
       setError((err as Error).message);
       setState('idle');
@@ -51,11 +88,32 @@ function SuggestionDialog({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Dialog title="💡 Suggest something" onClose={onClose}>
-      {state === 'sent' ? (
+    <Dialog title="💡 Suggestions" onClose={onClose}>
+      <div className="segmented" role="tablist">
+        <button role="tab" aria-selected={tab === 'new'} className={tab === 'new' ? 'active' : ''} onClick={() => setTab('new')}>
+          New suggestion
+        </button>
+        <button role="tab" aria-selected={tab === 'mine'} className={tab === 'mine' ? 'active' : ''} onClick={() => setTab('mine')}>
+          My suggestions{mySuggestions.length ? ` (${mySuggestions.length})` : ''}
+          {unseenSuggestions > 0 && <span className="badge">{unseenSuggestions}</span>}
+        </button>
+      </div>
+      {tab === 'mine' ? (
+        <MySuggestions />
+      ) : state === 'sent' ? (
         <>
-          <p>Thanks! Your suggestion was sent to the BroncoConnect team.</p>
-          <button onClick={onClose}>Close</button>
+          <p>Thanks! Your suggestion was sent to the BroncoConnect team. You’ll get a notification here when an admin replies.</p>
+          <div className="row">
+            <button onClick={() => setTab('mine')}>See my suggestions</button>
+            <button
+              onClick={() => {
+                setText('');
+                setState('idle');
+              }}
+            >
+              Suggest something else
+            </button>
+          </div>
         </>
       ) : (
         <form onSubmit={submit} className="stack">
@@ -183,16 +241,30 @@ function ReportDialog({ onClose }: { onClose: () => void }) {
 /** Top-right buttons: Suggestions and Report. */
 export default function HeaderActions() {
   const [open, setOpen] = useState<'suggest' | 'report' | null>(null);
+  const { unseenSuggestions, panel, openPanel } = useLive();
+  // A "your suggestion was updated" pop-up opens straight to My suggestions.
+  const fromNotice = panel === 'suggestions';
+  const close = () => {
+    setOpen(null);
+    if (fromNotice) openPanel(null);
+  };
   return (
     <div className="header-actions">
-      <button onClick={() => setOpen('suggest')} title="Suggest a feature or improvement" aria-label="Suggestions">
+      <button
+        onClick={() => setOpen('suggest')}
+        title="Suggest a feature or improvement"
+        aria-label={`Suggestions${unseenSuggestions ? ` (${unseenSuggestions} new replies)` : ''}`}
+      >
         💡<span className="hdr-label"> Suggestions</span>
+        {unseenSuggestions > 0 && <span className="badge">{unseenSuggestions}</span>}
       </button>
       <button onClick={() => setOpen('report')} title="Report a person or a problem" aria-label="Report">
         ⚑<span className="hdr-label"> Report</span>
       </button>
-      {open === 'suggest' && <SuggestionDialog onClose={() => setOpen(null)} />}
-      {open === 'report' && <ReportDialog onClose={() => setOpen(null)} />}
+      {(open === 'suggest' || fromNotice) && (
+        <SuggestionDialog onClose={close} startTab={fromNotice || unseenSuggestions > 0 ? 'mine' : 'new'} />
+      )}
+      {open === 'report' && <ReportDialog onClose={close} />}
     </div>
   );
 }

@@ -878,7 +878,18 @@ export default function Whiteboard(props: Props) {
           </form>
         )}
       </header>
-      <div className="canvas-wrap" ref={wrapRef}>
+      <div
+        className="canvas-wrap"
+        ref={wrapRef}
+        // Middle button inside the board pans the board. Stop the browser's own middle-click "autoscroll"
+        // (Windows) from scrolling the page at the same time, and Linux middle-click paste.
+        onMouseDown={(e) => {
+          if (e.button === 1) e.preventDefault();
+        }}
+        onAuxClick={(e) => {
+          if (e.button === 1) e.preventDefault();
+        }}
+      >
         <canvas
           ref={canvasRef}
           onPointerDown={onPointerDown}

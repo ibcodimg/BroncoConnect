@@ -252,6 +252,7 @@ function Toasts() {
             onClick={() => {
               dismissToast(t.id);
               if (t.to) navigate(t.to);
+              else if (t.kind === 'suggestion') openPanel('suggestions');
               else openPanel('alerts', t.alertId);
             }}
           >

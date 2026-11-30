@@ -151,6 +151,8 @@ export const AUDIT_TYPES = [
   'report',
   'report-resolved',
   'suggestion',
+  'suggestion-replied',
+  'suggestion-status',
   'friend-request',
   'friend-accept',
   'friend-remove',
@@ -188,11 +190,37 @@ export interface AdminStats {
   topRooms: { roomId: string; count: number }[];
 }
 
-export interface SuggestionView {
+export const SUGGESTION_STATUSES = ['open', 'planned', 'in-progress', 'resolved', 'declined'] as const;
+export type SuggestionStatus = (typeof SUGGESTION_STATUSES)[number];
+export const SUGGESTION_STATUS_LABELS: Record<SuggestionStatus, string> = {
+  open: '🆕 New',
+  planned: '🗓 Planned',
+  'in-progress': '🔧 In progress',
+  resolved: '✅ Resolved',
+  declined: '🚫 Won’t do',
+};
+export const SUGGESTION_REPLY_MAX = 1000;
+
+export interface SuggestionReply {
+  id: string;
+  /** The admin who replied. */
+  authorName: string;
+  text: string;
+  createdAt: string;
+}
+
+/** A suggestion as its author sees it (no author info). */
+export interface MySuggestion {
   id: string;
   text: string;
-  status: 'open' | 'done';
+  status: SuggestionStatus;
   createdAt: string;
+  replies: SuggestionReply[];
+  /** When an admin last replied or changed the status. */
+  updatedByAdminAt?: string;
+}
+
+export interface SuggestionView extends MySuggestion {
   author: PublicUser;
 }
 
@@ -450,6 +478,8 @@ export interface ServerToClientEvents {
   'alert:updated': (alert: CampusAlert) => void;
   'alert:removed': (payload: { id: string }) => void;
   'announcement:new': (a: Announcement) => void;
+  /** An admin replied to, or changed the status of, one of your suggestions. */
+  'suggestion:updated': (s: MySuggestion) => void;
   'announcement:updated': (a: Announcement) => void;
   'announcement:removed': (payload: { id: string }) => void;
   'chat:removed': (payload: { roomId: string; messageId: string }) => void;
