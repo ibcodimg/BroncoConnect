@@ -339,6 +339,7 @@ const AUDIT_LABELS: Record<AuditType, string> = {
   'chat-message': '💬 Message sent',
   'chat-edited': '✏️ Message edited',
   'suggestion-replied': '💡 Suggestion reply',
+  'automod-blocked': '🛡 Auto-mod blocked',
   'suggestion-status': '💡 Suggestion status',
   'announcement-posted': '📢 Announcement posted',
   'announcement-edited': '📢 Announcement edited',
