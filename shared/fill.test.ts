@@ -83,3 +83,11 @@ test('ring indexes are checked', () => {
   assert.ok(!validRings(10, [5, 4]));
   assert.ok(!validRings(10, 'x'));
 });
+
+test('computeFill asks for a bigger area when the paint reaches a side that isn’t the board edge', () => {
+  const w = 20;
+  const h = 20;
+  const walls = new Uint8Array(w * h);
+  const edges = { left: true, top: true, right: false, bottom: true };
+  assert.deepEqual(computeFill(walls, w, h, { x: 5, y: 5 }, 1, false, edges), { grow: true });
+});

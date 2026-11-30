@@ -245,6 +245,7 @@ function Room({ roomId }: { roomId: string }) {
       children: (
         <Whiteboard
           title="Personal whiteboard (only you)"
+          viewKey={`${roomId}:personal`}
           strokes={personal}
           myId={myId}
           onAdd={(s) => setPersonal((prev) => [...prev, ...s])}
@@ -265,6 +266,7 @@ function Room({ roomId }: { roomId: string }) {
       children: (
         <Whiteboard
           title="Collaborative whiteboard"
+          viewKey={`${roomId}:shared`}
           strokes={shared}
           myId={myId}
           onAdd={addShared}

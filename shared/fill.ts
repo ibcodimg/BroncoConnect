@@ -13,10 +13,15 @@ import type { Point, Stroke } from './types';
 export const FILL_SCALE = 0.5;
 export const FILL_MAX_POINTS = 4000;
 export const FILL_MAX_RINGS = 250;
-/** On the shared board a single fill may cover at most this share of the board. */
-export const SHARED_FILL_MAX_AREA = 0.6;
+/** On the shared board a single fill may cover at most this many square board units (~1600×1250). */
+export const SHARED_FILL_MAX_AREA = 2_000_000;
 
-export type FillResult = { points: Point[]; rings: number[] } | { error: string };
+/** `grow`: the paint reached the edge of the area that was checked, so check a bigger one. */
+export type FillResult = { points: Point[]; rings: number[] } | { error: string } | { grow: true };
+
+/** Which sides of the checked area are the real edges of the board. */
+export type Edges = { left: boolean; top: boolean; right: boolean; bottom: boolean };
+const ALL_EDGES: Edges = { left: true, top: true, right: true, bottom: true };
 
 /** Split a fill stroke's points into its rings. */
 export function fillRings(s: Pick<Stroke, 'points' | 'rings'>): Point[][] {
@@ -56,10 +61,12 @@ export function pointInFill(s: Pick<Stroke, 'points' | 'rings'>, p: Point): bool
  */
 export function floodRegion(walls: Uint8Array, w: number, h: number, sx: number, sy: number) {
   const region = new Uint8Array(w * h);
-  if (sx < 0 || sy < 0 || sx >= w || sy >= h || walls[sy * w + sx]) return { region, area: 0, touchesEdge: false };
+  if (sx < 0 || sy < 0 || sx >= w || sy >= h || walls[sy * w + sx])
+    return { region, area: 0, touchesEdge: false, edges: { left: false, top: false, right: false, bottom: false } };
   const stack = [sx, sy];
   let area = 0;
   let touchesEdge = false;
+  const edges = { left: false, top: false, right: false, bottom: false };
   const open = (x: number, y: number) => !walls[y * w + x] && !region[y * w + x];
   while (stack.length) {
     const y = stack.pop()!;
@@ -71,7 +78,10 @@ export function floodRegion(walls: Uint8Array, w: number, h: number, sx: number,
     for (; x < w && open(x, y); x++) {
       region[y * w + x] = 1;
       area++;
-      if (x === 0 || x === w - 1 || y === 0 || y === h - 1) touchesEdge = true;
+      if (x === 0) edges.left = true;
+      if (x === w - 1) edges.right = true;
+      if (y === 0) edges.top = true;
+      if (y === h - 1) edges.bottom = true;
       if (y > 0) {
         const o = open(x, y - 1);
         if (o && !up) stack.push(x, y - 1);
@@ -84,7 +94,8 @@ export function floodRegion(walls: Uint8Array, w: number, h: number, sx: number,
       }
     }
   }
-  return { region, area, touchesEdge };
+  touchesEdge = edges.left || edges.right || edges.top || edges.bottom;
+  return { region, area, touchesEdge, edges };
 }
 
 /** Grow a mask by one cell in all 8 directions, so the fill tucks under the edge of the ink. */
@@ -219,16 +230,29 @@ const ringArea = (r: Point[]) => {
 
 /**
  * The whole paint-bucket computation, from a walls mask (cells covered by ink) and the tapped point
- * in board units. `shared` applies the shared-board limits (no leaking fills, size cap).
+ * in board units (relative to the checked area). `shared` applies the shared-board limits (no leaking
+ * fills, size cap). `boardEdges` says which sides of the checked area are the board's real edges:
+ * reaching any other side means the area is bigger than what was checked → { grow: true }.
  */
-export function computeFill(walls: Uint8Array, w: number, h: number, tap: Point, scale: number, shared: boolean): FillResult {
+export function computeFill(
+  walls: Uint8Array,
+  w: number,
+  h: number,
+  tap: Point,
+  scale: number,
+  shared: boolean,
+  boardEdges: Edges = ALL_EDGES,
+): FillResult {
   const sx = Math.floor(tap.x * scale);
   const sy = Math.floor(tap.y * scale);
   if (sx < 0 || sy < 0 || sx >= w || sy >= h) return { error: 'Tap inside the board' };
   if (walls[sy * w + sx]) return { error: 'Tap inside an empty area, not on a line' };
-  const { region, area, touchesEdge } = floodRegion(walls, w, h, sx, sy);
+  const { region, area, edges } = floodRegion(walls, w, h, sx, sy);
+  const sides = ['left', 'top', 'right', 'bottom'] as const;
+  if (sides.some((s) => edges[s] && !boardEdges[s])) return { grow: true };
+  const touchesEdge = sides.some((s) => edges[s]);
   if (shared && touchesEdge) return { error: "That area isn't closed, so the paint would spill over the whole board. Close the shape first." };
-  if (shared && area > SHARED_FILL_MAX_AREA * w * h) return { error: 'That area is too big to fill on the shared board' };
+  if (shared && area / (scale * scale) > SHARED_FILL_MAX_AREA) return { error: 'That area is too big to fill on the shared board' };
 
   const rings = traceContours(dilate(region, w, h), w, h)
     .filter((r) => ringArea(r) >= 2) // specks

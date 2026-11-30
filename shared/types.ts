@@ -377,8 +377,11 @@ export interface Stroke {
   rings?: number[];
 }
 
-export const BOARD_WIDTH = 1600;
-export const BOARD_HEIGHT = 1000;
+/** Whiteboards are 4000×2500 board units; people pan and zoom around them. */
+export const BOARD_WIDTH = 4000;
+export const BOARD_HEIGHT = 2500;
+/** The original 1600×1000 board, where older drawings live: what a board shows first. */
+export const BOARD_HOME = { x: 0, y: 0, w: 1600, h: 1000 } as const;
 
 export interface RoomPresence {
   roomId: string;

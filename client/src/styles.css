@@ -122,9 +122,8 @@ input, select { font: inherit; padding: 0.35rem 0.5rem; border: 1px solid var(--
 .toolbar { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; margin: 0.4rem 0; }
 .toolbar input[type='color'] { padding: 0; width: 2.2rem; height: 2rem; }
 .toolbar .divider { width: 1px; height: 1.6rem; background: var(--line); margin: 0 0.3rem; }
-.whiteboard canvas {
-  width: 100%; aspect-ratio: 16 / 10; border: 1px solid var(--line); border-radius: 8px;
-  touch-action: none; cursor: crosshair; background: white;
+.whiteboard .canvas-wrap > canvas:first-child {
+  display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; background: #e9ece9;
 }
 .mute-list label { display: block; margin: 0.2rem 0; }
 .grapher canvas { width: 100%; max-width: 600px; border: 1px solid var(--line); border-radius: 8px; }
@@ -180,8 +179,8 @@ input, select { font: inherit; padding: 0.35rem 0.5rem; border: 1px solid var(--
 }
 .presence-list li { padding: 0.15rem 0; }
 
-.whiteboard.mode-select canvas { cursor: default; }
-.whiteboard.mode-eraser canvas { cursor: cell; }
+.whiteboard.mode-select .canvas-wrap > canvas:first-child { cursor: default; }
+.whiteboard.mode-eraser .canvas-wrap > canvas:first-child { cursor: cell; }
 .lock-toggle { padding: 0.25rem 0.5rem; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
 .lock-toggle.on { background: #fff4d6; border-color: var(--gold); }
 .board-hint { margin: 0.3rem 0 0; min-height: 1.2em; color: var(--muted); font-size: 0.85rem; }
@@ -267,9 +266,15 @@ input, select { font: inherit; padding: 0.35rem 0.5rem; border: 1px solid var(--
 .desk.narrow .win .chat { height: 60vh; }
 .win .whiteboard { flex: 1; min-height: 0; display: flex; flex-direction: column; border: none; border-radius: 0; padding: 0.5rem; }
 .win .whiteboard > header > h3 { display: none; }
-.canvas-wrap { flex: 1; min-height: 0; display: flex; justify-content: center; align-items: flex-start; }
-.win .whiteboard canvas { width: auto; height: auto; max-width: 100%; max-height: 100%; aspect-ratio: auto; }
-.desk.narrow .win .whiteboard canvas { width: 100%; }
+.canvas-wrap {
+  position: relative; flex: 1; min-height: 220px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden;
+}
+/* Outside a resizable window (and when windows stack on phones) the board needs its own height. */
+.whiteboard:not(.win .whiteboard) .canvas-wrap, .desk.narrow .win .whiteboard .canvas-wrap { flex: none; height: clamp(260px, 62vw, 70vh); }
+@media (max-width: 800px) {
+  /* Phones: a taller board (you pan around it), but short enough to leave room to scroll the page. */
+  .desk.narrow .win .whiteboard .canvas-wrap { height: clamp(280px, 100vw, 55vh); }
+}
 .win .feature { border: none; border-radius: 0; }
 
 /* ---- Map card + legend ---- */
@@ -611,3 +616,21 @@ button.small { padding: 0.25rem 0.55rem; font-size: 0.85rem; }
 .pin-toggle { align-self: flex-end; font-size: 0.85rem; text-decoration: none; white-space: nowrap; }
 .pinned-tag { margin-left: 0.3rem; font-size: 0.8rem; }
 .pin-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin-top: 0.3rem; }
+
+/* ---- Whiteboard pan & zoom ---- */
+.whiteboard.mode-hand .canvas-wrap > canvas:first-child { cursor: grab; }
+.board-minimap {
+  position: absolute; left: 8px; bottom: 8px; width: 128px; height: 80px; border: 1px solid #c9d1c9; border-radius: 6px;
+  background: white; box-shadow: 0 2px 8px #0002; cursor: pointer; touch-action: none; opacity: 0.92;
+}
+.zoom-controls {
+  position: absolute; right: 8px; bottom: 8px; display: flex; gap: 2px; background: white; border: 1px solid #c9d1c9;
+  border-radius: 8px; padding: 2px; box-shadow: 0 2px 8px #0002;
+}
+.zoom-controls button { border: none; background: none; min-width: 32px; height: 30px; padding: 0 0.35rem; font-size: 1rem; border-radius: 6px; }
+.zoom-controls button:hover { background: #eef2ee; }
+.zoom-controls .zoom-level { font-size: 0.8rem; min-width: 46px; font-variant-numeric: tabular-nums; }
+@media (max-width: 800px) {
+  .board-minimap { width: 96px; height: 60px; }
+  .zoom-controls button { min-width: 36px; height: 34px; }
+}

@@ -14,11 +14,12 @@ import {
   type Rect,
 } from '@shared/geometry';
 import { computeFill, fillRings, FILL_SCALE, pointInFill } from '@shared/fill';
-import { BOARD_HEIGHT, BOARD_WIDTH, type Point, type Stroke, type Tool } from '@shared/types';
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { BOARD_HEIGHT, BOARD_HOME, BOARD_WIDTH, type Point, type Stroke, type Tool } from '@shared/types';
+import { centerOn, clampView, fitView, minZoomFor, zoomAt, type View } from '@shared/viewport';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { useBoardClipboard } from './BoardClipboard';
 
-type Mode = 'select' | Tool | 'eraser';
+type Mode = 'select' | 'hand' | Tool | 'eraser';
 
 interface Props {
   title: string;
@@ -39,9 +40,12 @@ interface Props {
   onAuthorClick?: (authorId: string) => void;
   /** Post a picture of the board (or the selection) to the room's chat. */
   onShare?: (strokes: Stroke[], caption: string) => void;
+  /** Where to remember this board's pan/zoom (e.g. "building-8:shared"). */
+  viewKey?: string;
 }
 
 const MODES: { mode: Mode; label: string; title: string }[] = [
+  { mode: 'hand', label: '✋ Pan', title: 'Drag to move around the board. Anytime: scroll or two fingers to pan; Ctrl+scroll, pinch or + / − to zoom; hold Space to pan.' },
   { mode: 'select', label: '⬚ Select', title: 'Click or drag a box to select. Ctrl+C / Ctrl+V to copy and paste, Delete to erase.' },
   { mode: 'pen', label: '✏️ Pen', title: 'Pen' },
   { mode: 'line', label: '／ Line', title: 'Line' },
@@ -104,12 +108,13 @@ function drawStroke(ctx: CanvasRenderingContext2D, s: Stroke) {
   ctx.restore();
 }
 
-function dashedRect(ctx: CanvasRenderingContext2D, r: Rect, color: string) {
+/** Dashed outline; k = board units per screen pixel, so it looks the same at any zoom. */
+function dashedRect(ctx: CanvasRenderingContext2D, r: Rect, color: string, k = 1) {
   ctx.save();
-  ctx.setLineDash([8, 6]);
-  ctx.lineWidth = 2;
+  ctx.setLineDash([6 * k, 4 * k]);
+  ctx.lineWidth = 1.5 * k;
   ctx.strokeStyle = color;
-  ctx.strokeRect(r.x - 4, r.y - 4, r.w + 8, r.h + 8);
+  ctx.strokeRect(r.x - 3 * k, r.y - 3 * k, r.w + 6 * k, r.h + 6 * k);
   ctx.restore();
 }
 
@@ -120,20 +125,47 @@ export const paintOrder = (strokes: Stroke[]) => [...strokes.filter((s) => s.too
  * Paint-bucket "walls": every line on the board drawn onto a small hidden canvas. Lines are drawn
  * a little thicker than they look so hairline gaps from fast drawing don't leak.
  */
-function wallsMask(strokes: Stroke[]): { walls: Uint8Array; w: number; h: number } {
-  const w = Math.round(BOARD_WIDTH * FILL_SCALE);
-  const h = Math.round(BOARD_HEIGHT * FILL_SCALE);
+function wallsMask(strokes: Stroke[], area: { x: number; y: number; w: number; h: number }): { walls: Uint8Array; w: number; h: number } {
+  const w = Math.max(1, Math.round(area.w * FILL_SCALE));
+  const h = Math.max(1, Math.round(area.h * FILL_SCALE));
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
   const ctx = c.getContext('2d', { willReadFrequently: true })!;
   ctx.scale(FILL_SCALE, FILL_SCALE);
+  ctx.translate(-area.x, -area.y);
   for (const s of strokes) if (s.tool !== 'fill') drawStroke(ctx, { ...s, width: s.width + 2 });
   const data = ctx.getImageData(0, 0, w, h).data;
   const walls = new Uint8Array(w * h);
   for (let i = 0; i < walls.length; i++) walls[i] = data[i * 4 + 3] > 40 ? 1 : 0;
   return { walls, w, h };
 }
+
+/**
+ * Paint bucket on the big board: check a window around the tap first and only grow it when the paint
+ * reaches its side, so small shapes fill instantly.
+ */
+function fillAt(strokes: Stroke[], tap: Point, shared: boolean): ReturnType<typeof computeFill> {
+  let half = { w: 500, h: 320 };
+  for (let i = 0; i < 6; i++) {
+    const x0 = Math.max(0, Math.floor(tap.x - half.w));
+    const y0 = Math.max(0, Math.floor(tap.y - half.h));
+    const x1 = Math.min(BOARD_WIDTH, Math.ceil(tap.x + half.w));
+    const y1 = Math.min(BOARD_HEIGHT, Math.ceil(tap.y + half.h));
+    const { walls, w, h } = wallsMask(strokes, { x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+    const edges = { left: x0 === 0, top: y0 === 0, right: x1 === BOARD_WIDTH, bottom: y1 === BOARD_HEIGHT };
+    const result = computeFill(walls, w, h, { x: tap.x - x0, y: tap.y - y0 }, FILL_SCALE, shared, edges);
+    if ('grow' in result) {
+      half = { w: half.w * 2, h: half.h * 2 };
+      continue;
+    }
+    if ('error' in result) return result;
+    return { ...result, points: result.points.map((p) => ({ x: Math.round((p.x + x0) * 10) / 10, y: Math.round((p.y + y0) * 10) / 10 })) };
+  }
+  return { error: 'That area is too big to fill' };
+}
+
+const MIN_HIT_PX = 6;
 
 /** Selection box with 4 resize corners and a rotate knob. `k` = board units per screen pixel. */
 function drawHandles(ctx: CanvasRenderingContext2D, box: Rect, k: number) {
@@ -166,6 +198,28 @@ export default function Whiteboard(props: Props) {
   const { title, strokes, myId, collaborative, isAdmin, onAdd, onErase, onUpdate, onUndo, onClearMine, isHidden } = props;
   const boardKey = useRef(Symbol(title)).current;
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const miniRef = useRef<HTMLCanvasElement>(null);
+  // ---- camera ----
+  const viewStore = props.viewKey ? `broncoconnect:view:${props.viewKey}` : null;
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [view, setViewState] = useState<View | null>(null);
+  const viewRef = useRef<View | null>(null);
+  viewRef.current = view;
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
+  const setView = (next: View | ((v: View) => View)) =>
+    setViewState((prev) => {
+      if (!prev) return prev;
+      const v = typeof next === 'function' ? next(prev) : next;
+      return clampView(v, sizeRef.current.w, sizeRef.current.h, BOARD_WIDTH, BOARD_HEIGHT);
+    });
+  /** Active touch/mouse pointers (for two-finger pan & pinch), in canvas CSS pixels. */
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const gesture = useRef<{ mid: { x: number; y: number }; dist: number; view: View } | null>(null);
+  const panning = useRef<{ x: number; y: number; view: View } | null>(null);
+  const spaceHeld = useRef(false);
+  const pendingFill = useRef<{ p: Point; cx: number; cy: number } | null>(null);
   const draft = useRef<Stroke | null>(null);
   const marqueeStart = useRef<Point | null>(null);
   const lastPointer = useRef<Point | null>(null);
@@ -199,11 +253,56 @@ export default function Whiteboard(props: Props) {
   const selectedStrokes = visible.filter((s) => selected.has(s.id));
   const canTransform = selectedStrokes.length > 0 && selectedStrokes.every(canErase);
 
-  /** Board units per CSS pixel (the canvas is drawn at 1600×1000 but shown smaller). */
-  const unitsPerPx = () => {
-    const w = canvasRef.current?.getBoundingClientRect().width;
-    return w ? BOARD_WIDTH / w : 2;
+  /** Board units per CSS pixel at the current zoom. */
+  const unitsPerPx = () => 1 / (viewRef.current?.zoom ?? 0.5);
+
+  // The canvas fills its box at the screen's real resolution.
+  useLayoutEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const measure = () => setSize({ w: Math.round(el.clientWidth), h: Math.round(el.clientHeight) });
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // First view: the remembered one, else the original 1600×1000 area. Re-clamped when the box resizes.
+  useEffect(() => {
+    if (!size.w || !size.h) return;
+    setViewState((prev) => {
+      let v = prev;
+      if (!v && viewStore) {
+        try {
+          const saved = JSON.parse(localStorage.getItem(viewStore) ?? 'null');
+          if (saved && [saved.x, saved.y, saved.zoom].every(Number.isFinite)) v = saved;
+        } catch {
+          /* ignore */
+        }
+      }
+      return clampView(v ?? fitView(BOARD_HOME, size.w, size.h), size.w, size.h, BOARD_WIDTH, BOARD_HEIGHT);
+    });
+  }, [size.w, size.h, viewStore]);
+
+  // Remember where you were looking (a moment after you stop moving).
+  useEffect(() => {
+    if (!view || !viewStore) return;
+    const t = setTimeout(() => {
+      try {
+        localStorage.setItem(viewStore, JSON.stringify(view));
+      } catch {
+        /* ignore */
+      }
+    }, 400);
+    return () => clearTimeout(t);
+  }, [view, viewStore]);
+
+  const zoomBy = (factor: number, at?: { x: number; y: number }) =>
+    setView((v) => zoomAt(v, factor, at?.x ?? sizeRef.current.w / 2, at?.y ?? sizeRef.current.h / 2, minZoomFor(sizeRef.current.w, sizeRef.current.h, BOARD_WIDTH, BOARD_HEIGHT)));
+  const fitTo = (box: { x: number; y: number; w: number; h: number } | null) => {
+    if (box && size.w) setView(fitView(box, size.w, size.h));
   };
+  const fitDrawings = () => fitTo(unionBounds(visible.map(strokeBounds)) ?? BOARD_HOME);
 
   const authors = useMemo(() => {
     const m = new Map<string, string>();
@@ -212,29 +311,110 @@ export default function Whiteboard(props: Props) {
   }, [strokes, myId]);
 
   const redraw = () => {
-    const ctx = canvasRef.current?.getContext('2d');
-    if (!ctx) return;
-    ctx.clearRect(0, 0, BOARD_WIDTH, BOARD_HEIGHT);
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    const v = viewRef.current;
+    if (!canvas || !ctx || !v || !size.w) return;
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(size.w * dpr) || canvas.height !== Math.round(size.h * dpr)) {
+      canvas.width = Math.round(size.w * dpr);
+      canvas.height = Math.round(size.h * dpr);
+    }
+    // Off-board area, then the board, then a light dot grid so panning is visible.
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#e9ece9';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const k = dpr * v.zoom;
+    ctx.setTransform(k, 0, 0, k, -v.x * k, -v.y * k);
+    ctx.fillStyle = 'white';
+    ctx.fillRect(0, 0, BOARD_WIDTH, BOARD_HEIGHT);
+    const step = v.zoom >= 0.6 ? 50 : v.zoom >= 0.25 ? 100 : 250;
+    if (v.zoom * step >= 14) {
+      ctx.fillStyle = '#d8ddd8';
+      const r = 1.2 / v.zoom;
+      const x0 = Math.max(0, Math.floor(v.x / step) * step);
+      const y0 = Math.max(0, Math.floor(v.y / step) * step);
+      const x1 = Math.min(BOARD_WIDTH, v.x + size.w / v.zoom);
+      const y1 = Math.min(BOARD_HEIGHT, v.y + size.h / v.zoom);
+      for (let gx = x0; gx <= x1; gx += step) for (let gy = y0; gy <= y1; gy += step) ctx.fillRect(gx - r, gy - r, r * 2, r * 2);
+    }
+    ctx.strokeStyle = '#c9d1c9';
+    ctx.lineWidth = 1 / v.zoom;
+    ctx.strokeRect(0, 0, BOARD_WIDTH, BOARD_HEIGHT);
     const previewById = new Map((preview ?? []).map((s) => [s.id, s]));
     for (const s of paintOrder(visible)) if (!erasing.has(s.id)) drawStroke(ctx, previewById.get(s.id) ?? s);
     if (draft.current) drawStroke(ctx, draft.current);
     const shown = selectedStrokes.map((s) => previewById.get(s.id) ?? s);
-    for (const s of shown) dashedRect(ctx, strokeBounds(s), '#2471a388');
+    for (const s of shown) dashedRect(ctx, strokeBounds(s), '#2471a388', unitsPerPx());
     const box = unionBounds(shown.map(strokeBounds));
     if (box && mode === 'select' && canTransform) drawHandles(ctx, box, unitsPerPx());
-    if (marquee) dashedRect(ctx, marquee, '#888');
+    if (marquee) dashedRect(ctx, marquee, '#888', unitsPerPx());
   };
   useEffect(() => {
     redraw();
   });
 
-  const toBoard = (e: PointerEvent<HTMLCanvasElement>): Point => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    return {
-      x: Math.round(((e.clientX - rect.left) * BOARD_WIDTH) / rect.width),
-      y: Math.round(((e.clientY - rect.top) * BOARD_HEIGHT) / rect.height),
-    };
+  /** Pointer position in canvas CSS pixels. */
+  const local = (e: { clientX: number; clientY: number }) => {
+    const rect = canvasRef.current!.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   };
+  const toBoard = (e: { clientX: number; clientY: number }): Point => {
+    const v = viewRef.current ?? { x: 0, y: 0, zoom: 1 };
+    const l = local(e);
+    return { x: Math.round((v.x + l.x / v.zoom) * 10) / 10, y: Math.round((v.y + l.y / v.zoom) * 10) / 10 };
+  };
+
+  // The minimap: the whole board, your drawings, and the part you're looking at.
+  useEffect(() => {
+    const c = miniRef.current;
+    const ctx = c?.getContext('2d');
+    if (!c || !ctx || !view || !size.w) return;
+    const s = c.width / BOARD_WIDTH;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.fillStyle = 'white';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.setTransform(s, 0, 0, s, 0, 0);
+    for (const st of paintOrder(visible)) drawStroke(ctx, { ...st, width: Math.max(st.width, 12) });
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.strokeStyle = '#2471a3';
+    ctx.lineWidth = 2;
+    ctx.fillStyle = '#2471a322';
+    const r = [view.x * s, view.y * s, (size.w / view.zoom) * s, (size.h / view.zoom) * s] as const;
+    ctx.fillRect(...r);
+    ctx.strokeRect(...r);
+  }, [visible, view, size]);
+
+  const onMiniPointer = (e: PointerEvent<HTMLCanvasElement>) => {
+    if (e.type === 'pointermove' && e.buttons === 0) return;
+    e.stopPropagation();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const bx = ((e.clientX - rect.left) / rect.width) * BOARD_WIDTH;
+    const by = ((e.clientY - rect.top) / rect.height) * BOARD_HEIGHT;
+    setView((v) => centerOn(v, bx, by, sizeRef.current.w, sizeRef.current.h));
+  };
+
+  // Wheel: scroll pans; Ctrl/⌘ + scroll (and trackpad pinch, which arrives as Ctrl + wheel) zooms.
+  // Attached natively because React's wheel listener is passive and can't stop the page scrolling.
+  useEffect(() => {
+    const c = canvasRef.current;
+    if (!c) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+      if (e.ctrlKey || e.metaKey) {
+        zoomBy(Math.exp(-e.deltaY * unit * 0.0025), local(e));
+      } else {
+        const dx = (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * unit;
+        const dy = (e.shiftKey && !e.deltaX ? 0 : e.deltaY) * unit;
+        setView((v) => ({ ...v, x: v.x + dx / v.zoom, y: v.y + dy / v.zoom }));
+      }
+    };
+    c.addEventListener('wheel', onWheel, { passive: false });
+    return () => c.removeEventListener('wheel', onWheel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // ---- actions (buttons + keyboard) ----
   const copy = () => {
@@ -269,8 +449,9 @@ export default function Whiteboard(props: Props) {
     if (canTransform) onUpdate(moveStrokes(selectedStrokes, dx, dy));
   };
 
-  const actions = useRef({ copy, paste, deleteSelected, selectAll, onUndo, nudge, clear: () => setSelected(new Set()) });
-  actions.current = { copy, paste, deleteSelected, selectAll, onUndo, nudge, clear: () => setSelected(new Set()) };
+  const actionList = () => ({ copy, paste, deleteSelected, selectAll, onUndo, nudge, clear: () => setSelected(new Set()), zoom: (f: number) => zoomBy(f), fit: fitDrawings });
+  const actions = useRef(actionList());
+  actions.current = actionList();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -284,6 +465,13 @@ export default function Whiteboard(props: Props) {
       else if (mod && key === 'z') a.onUndo();
       else if (key === 'delete' || key === 'backspace') a.deleteSelected();
       else if (key === 'escape') a.clear();
+      else if (!mod && (key === '+' || key === '=')) a.zoom(1.25);
+      else if (!mod && (key === '-' || key === '_')) a.zoom(0.8);
+      else if (!mod && key === '0') a.fit();
+      else if (key === ' ' && !e.repeat) {
+        spaceHeld.current = true;
+        if (canvasRef.current) canvasRef.current.style.cursor = 'grab';
+      }
       else if (key.startsWith('arrow')) {
         const step = e.shiftKey ? 25 : 5;
         a.nudge(key === 'arrowleft' ? -step : key === 'arrowright' ? step : 0, key === 'arrowup' ? -step : key === 'arrowdown' ? step : 0);
@@ -291,8 +479,18 @@ export default function Whiteboard(props: Props) {
       else return;
       e.preventDefault();
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === ' ') {
+        spaceHeld.current = false;
+        if (canvasRef.current) canvasRef.current.style.cursor = '';
+      }
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
+    };
   }, [boardKey]);
 
   // ---- move / resize / rotate ----
@@ -340,11 +538,12 @@ export default function Whiteboard(props: Props) {
 
   // ---- pointer handling ----
   // Ink is picked before fills (fills sit underneath it).
-  const topmostAt = (p: Point) => [...paintOrder(visible)].reverse().find((s) => strokeHit(s, p, 6));
+  const topmostAt = (p: Point) => [...paintOrder(visible)].reverse().find((s) => strokeHit(s, p, MIN_HIT_PX * unitsPerPx()));
 
   const paintBucket = (p: Point) => {
-    const { walls, w, h } = wallsMask(visible);
-    const result = computeFill(walls, w, h, p, FILL_SCALE, !!collaborative);
+    if (p.x < 0 || p.y < 0 || p.x > BOARD_WIDTH || p.y > BOARD_HEIGHT) return setFillNote('Tap inside the board');
+    const result = fillAt(visible, p, !!collaborative);
+    if ('grow' in result) return;
     if ('error' in result) {
       setFillNote(result.error);
       return;
@@ -373,14 +572,47 @@ export default function Whiteboard(props: Props) {
   };
 
   const collectErase = (p: Point) => {
-    const radius = 6 + width * 2;
+    const radius = MIN_HIT_PX * unitsPerPx() + width;
     const hits = visible.filter((s) => !erasing.has(s.id) && canErase(s) && strokeHit(s, p, radius));
     if (hits.length) setErasing((prev) => new Set([...prev, ...hits.map((s) => s.id)]));
   };
 
+  /** Drop whatever the first finger started when a second finger turns it into a pinch/pan. */
+  const cancelInProgress = () => {
+    draft.current = null;
+    transform.current = null;
+    setPreview(null);
+    marqueeStart.current = null;
+    setMarquee(null);
+    setErasing(new Set());
+    pendingFill.current = null;
+  };
+
   const onPointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
     activeBoard = boardKey;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* not a capturable pointer (synthetic, or already gone): fine without capture */
+    }
+    const l = local(e);
+    pointers.current.set(e.pointerId, l);
+    if (pointers.current.size === 2) {
+      // Two fingers: pan + pinch zoom.
+      cancelInProgress();
+      panning.current = null;
+      const [a, b] = [...pointers.current.values()];
+      if (viewRef.current) gesture.current = { mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, view: viewRef.current };
+      redraw();
+      return;
+    }
+    if (pointers.current.size > 2 || gesture.current) return;
+    if ((mode === 'hand' || e.button === 1 || spaceHeld.current) && viewRef.current) {
+      panning.current = { x: l.x, y: l.y, view: viewRef.current };
+      e.currentTarget.style.cursor = 'grabbing';
+      return;
+    }
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
     const p = toBoard(e);
     lastPointer.current = p;
 
@@ -414,8 +646,9 @@ export default function Whiteboard(props: Props) {
       return;
     }
     if (mode === 'fill') {
+      // Filled on release, so a pinch that starts here doesn't paint.
       setSelected(new Set());
-      paintBucket(p);
+      pendingFill.current = { p, cx: l.x, cy: l.y };
       return;
     }
     setSelected(new Set());
@@ -432,6 +665,24 @@ export default function Whiteboard(props: Props) {
   };
 
   const onPointerMove = (e: PointerEvent<HTMLCanvasElement>) => {
+    const l = local(e);
+    if (pointers.current.has(e.pointerId)) pointers.current.set(e.pointerId, l);
+    const g = gesture.current;
+    if (g) {
+      if (pointers.current.size < 2) return;
+      const [a, b] = [...pointers.current.values()];
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const factor = (Math.hypot(a.x - b.x, a.y - b.y) || 1) / g.dist;
+      const zoomed = zoomAt(g.view, factor, g.mid.x, g.mid.y, minZoomFor(size.w, size.h, BOARD_WIDTH, BOARD_HEIGHT));
+      setView({ ...zoomed, x: zoomed.x - (mid.x - g.mid.x) / zoomed.zoom, y: zoomed.y - (mid.y - g.mid.y) / zoomed.zoom });
+      return;
+    }
+    const pan = panning.current;
+    if (pan) {
+      setView({ ...pan.view, x: pan.view.x - (l.x - pan.x) / pan.view.zoom, y: pan.view.y - (l.y - pan.y) / pan.view.zoom });
+      return;
+    }
+    if (pendingFill.current && Math.hypot(l.x - pendingFill.current.cx, l.y - pendingFill.current.cy) > 10) pendingFill.current = null;
     const p = toBoard(e);
     lastPointer.current = p;
     if (e.buttons === 0) {
@@ -476,6 +727,22 @@ export default function Whiteboard(props: Props) {
   };
 
   const onPointerUp = (e: PointerEvent<HTMLCanvasElement>) => {
+    pointers.current.delete(e.pointerId);
+    if (gesture.current) {
+      if (pointers.current.size === 0) gesture.current = null;
+      return;
+    }
+    if (panning.current) {
+      panning.current = null;
+      e.currentTarget.style.cursor = spaceHeld.current ? 'grab' : '';
+      return;
+    }
+    if (pendingFill.current) {
+      const { p } = pendingFill.current;
+      pendingFill.current = null;
+      if (e.type === 'pointerup') paintBucket(p);
+      return;
+    }
     if (transform.current) {
       const changed = preview;
       transform.current = null;
@@ -564,16 +831,48 @@ export default function Whiteboard(props: Props) {
           </form>
         )}
       </header>
-      <div className="canvas-wrap">
-      <canvas
-        ref={canvasRef}
-        width={BOARD_WIDTH}
-        height={BOARD_HEIGHT}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
-      />
+      <div className="canvas-wrap" ref={wrapRef}>
+        <canvas
+          ref={canvasRef}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+          onContextMenu={(e) => e.preventDefault()}
+        />
+        <canvas
+          ref={miniRef}
+          className="board-minimap"
+          width={160}
+          height={100}
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            onMiniPointer(e);
+          }}
+          onPointerMove={onMiniPointer}
+          aria-label="Board overview: tap to jump there"
+        />
+        <div className="zoom-controls" role="group" aria-label="Zoom">
+          <button onClick={() => zoomBy(0.8)} aria-label="Zoom out" title="Zoom out (−)">
+            −
+          </button>
+          <button
+            className="zoom-level"
+            onClick={() => view && setView(zoomAt(view, 1 / view.zoom, size.w / 2, size.h / 2, 0))}
+            title="Back to 100%"
+          >
+            {Math.round((view?.zoom ?? 1) * 100)}%
+          </button>
+          <button onClick={() => zoomBy(1.25)} aria-label="Zoom in" title="Zoom in (+)">
+            +
+          </button>
+          <button onClick={fitDrawings} title="Show all drawings (0)">
+            ⤢
+          </button>
+          <button onClick={() => fitTo({ x: 0, y: 0, w: BOARD_WIDTH, h: BOARD_HEIGHT })} title="Whole board">
+            🗺
+          </button>
+        </div>
       </div>
       <p className="board-hint">
         {mode === 'select'
@@ -582,6 +881,8 @@ export default function Whiteboard(props: Props) {
               ? `${selectedStrokes.length} selected · drag to move · corners resize (Shift keeps shape) · ◯ rotates · Ctrl+C/V · Delete`
               : `${selectedStrokes.length} selected · some is someone's unerasable ink, so it can be copied but not moved`
             : 'Click a drawing or drag a box to select. Shift adds to the selection. Ctrl+A selects all.'
+          : mode === 'hand'
+            ? 'Drag to move around. Scroll or two fingers pan; Ctrl+scroll or pinch zooms.'
           : mode === 'fill'
             ? fillNote ?? `Tap inside a closed shape to fill it.${collaborative ? ' Fills that would spill over the whole shared board are blocked.' : ''}${collaborative && locked ? ' 🔒 Unerasable.' : ''}`
             : collaborative && locked
