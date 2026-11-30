@@ -17,6 +17,10 @@ import { Ban } from '../models/Ban';
 import { Report } from '../models/Report';
 import { User, displayNameOf } from '../models/User';
 import { Pin } from '../models/Pin';
+import { ModerationEvent } from '../models/ModerationEvent';
+import { ModerationTerm } from '../models/ModerationTerm';
+import { refreshMatcher, toEventView } from '../lib/automod';
+import { DEFAULT_BLOCKED_TERMS, maskTerm, normalizeForModeration } from '../../../shared/moderation';
 
 export const adminRouter = Router();
 adminRouter.use(requireUser);
@@ -182,6 +186,87 @@ adminRouter.delete('/suggestions/:id/replies/:replyId', async (req, res, next) =
   }
 });
 
+// ---- Auto-moderation ----
+
+/** ?filter=new|all → blocked messages (newest first) and how many still need a look. */
+adminRouter.get('/automod', async (req, res, next) => {
+  try {
+    const onlyNew = req.query.filter !== 'all';
+    const [items, newCount] = await Promise.all([
+      ModerationEvent.find(onlyNew ? { reviewed: false } : {}).sort({ createdAt: -1 }).limit(200).lean(),
+      ModerationEvent.countDocuments({ reviewed: false }),
+    ]);
+    res.json({ items: items.map(toEventView), newCount });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/automod/:id/review', async (req, res, next) => {
+  try {
+    if (req.params.id === 'all') await ModerationEvent.updateMany({ reviewed: false }, { $set: { reviewed: true } });
+    else if (/^[a-f0-9]{24}$/.test(req.params.id)) await ModerationEvent.updateOne({ _id: req.params.id }, { $set: { reviewed: true } });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Lift someone's auto-moderation timeout early. */
+adminRouter.post('/automod/timeout/:publicId/clear', async (req, res, next) => {
+  try {
+    await User.updateOne({ publicId: req.params.publicId }, { $unset: { chatTimeoutUntil: 1 } });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.get('/automod/terms', async (_req, res, next) => {
+  try {
+    const rows = await ModerationTerm.find().sort({ createdAt: 1 }).lean();
+    const allowed = new Set(rows.filter((r) => r.kind === 'allow').map((r) => r.term));
+    res.json({
+      builtIn: DEFAULT_BLOCKED_TERMS.map((t, index) => ({ index, masked: maskTerm(t), exempt: allowed.has(normalizeForModeration(t)) })),
+      extra: rows.filter((r) => r.kind === 'block').map((r) => ({ id: String(r._id), term: r.term, addedBy: r.addedBy ?? '' })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** { term } adds a word to block; { builtInIndex, exempt } turns a built-in word off or back on. */
+adminRouter.post('/automod/terms', async (req, res, next) => {
+  try {
+    const me = currentUser(res);
+    if (typeof req.body?.builtInIndex === 'number') {
+      const t = DEFAULT_BLOCKED_TERMS[req.body.builtInIndex];
+      if (!t) return res.status(404).json({ error: 'Not found' });
+      const term = normalizeForModeration(t);
+      if (req.body.exempt) await ModerationTerm.updateOne({ term, kind: 'allow' }, { $setOnInsert: { term, kind: 'allow', addedBy: displayNameOf(me) } }, { upsert: true });
+      else await ModerationTerm.deleteOne({ term, kind: 'allow' });
+    } else {
+      const term = typeof req.body?.term === 'string' ? normalizeForModeration(req.body.term) : '';
+      if (!term || term.length > 60) return res.status(400).json({ error: 'Type a word or short phrase (up to 60 characters)' });
+      await ModerationTerm.updateOne({ term, kind: 'block' }, { $setOnInsert: { term, kind: 'block', addedBy: displayNameOf(me) } }, { upsert: true });
+    }
+    await refreshMatcher();
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.delete('/automod/terms/:id', async (req, res, next) => {
+  try {
+    if (/^[a-f0-9]{24}$/.test(req.params.id)) await ModerationTerm.deleteOne({ _id: req.params.id, kind: 'block' });
+    await refreshMatcher();
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // ---- Chatrooms ----
 
 /** Message counts per room (rooms with messages only). */
@@ -261,7 +346,7 @@ adminRouter.get('/stats', async (_req, res, next) => {
   try {
     const day = new Date(Date.now() - 24 * 3600_000);
     const week = new Date(Date.now() - 7 * 24 * 3600_000);
-    const [users, usersWithName, activeToday, activeThisWeek, chatMessages, directMessages, friendships, openReports, openSuggestions, activeBans, topRooms] =
+    const [users, usersWithName, activeToday, activeThisWeek, chatMessages, directMessages, friendships, openReports, openSuggestions, autoModNew, activeBans, topRooms] =
       await Promise.all([
         User.countDocuments(),
         User.countDocuments({ displayName: { $exists: true, $nin: [null, ''] } }),
@@ -272,6 +357,7 @@ adminRouter.get('/stats', async (_req, res, next) => {
         Friendship.countDocuments({ status: 'accepted' }),
         Report.countDocuments({ status: 'open' }),
         Suggestion.countDocuments({ status: 'open' }),
+        ModerationEvent.countDocuments({ reviewed: false }),
         Ban.countDocuments({ liftedAt: null, $or: [{ until: null }, { until: { $gt: new Date() } }] }),
         Message.aggregate<{ _id: string; count: number }>([{ $group: { _id: '$roomId', count: { $sum: 1 } } }, { $sort: { count: -1 } }, { $limit: 5 }]),
       ]);
@@ -286,6 +372,7 @@ adminRouter.get('/stats', async (_req, res, next) => {
       friendships,
       openReports,
       openSuggestions,
+      autoModNew,
       activeBans,
       topRooms: topRooms.map((r) => ({ roomId: r._id, count: r.count })),
     };

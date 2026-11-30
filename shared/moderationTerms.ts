@@ -1,0 +1,8 @@
+/**
+ * The built-in auto-moderation list: unambiguous slurs, explicit sexual terms, and telling someone
+ * to hurt themselves. Ordinary swearing and words with innocent meanings are deliberately left out
+ * (no false positives). Base64-encoded only so the words don't show up in plain text when browsing
+ * the code; decode with atob/Buffer to read or edit. Admins can add or exempt words in the app.
+ */
+export const DEFAULT_BLOCKED_TERMS_B64 =
+  'WyJuaWdnZXIiLCAibmlnZ2VycyIsICJuaWdnYSIsICJuaWdnYXMiLCAiZmFnZ290IiwgImZhZ2dvdHMiLCAia2lrZSIsICJraWtlcyIsICJzcGljIiwgInNwaWNzIiwgIndldGJhY2siLCAid2V0YmFja3MiLCAiZ29vayIsICJnb29rcyIsICJiZWFuZXIiLCAiYmVhbmVycyIsICJ0b3dlbGhlYWQiLCAidG93ZWxoZWFkcyIsICJyYWdoZWFkIiwgInJhZ2hlYWRzIiwgInNhbmRuaWdnZXIiLCAic2FuZG5pZ2dlcnMiLCAiaGVpbCBoaXRsZXIiLCAic2llZyBoZWlsIiwgImJsb3dqb2IiLCAiYmxvd2pvYnMiLCAiY3Vtc2hvdCIsICJjdW1zaG90cyIsICJnYW5nYmFuZyIsICJjcmVhbXBpZSIsICJjdW50IiwgImN1bnRzIiwgIndob3JlIiwgIndob3JlcyIsICJzbHV0IiwgInNsdXRzIiwgImNoaWxkIHBvcm4iLCAia2lsbCB5b3Vyc2VsZiIsICJraWxsIHVyc2VsZiIsICJreXMiLCAiaGFuZyB5b3Vyc2VsZiJd';

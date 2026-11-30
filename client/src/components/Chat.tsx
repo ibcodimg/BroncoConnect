@@ -1,6 +1,6 @@
 import { graphMessage, parseFunctionSet, splitGraphMessage } from '@shared/graph';
 import { completeMention, mentionQuery, mentions as textMentions, splitMentions } from '@shared/mentions';
-import { ADMIN_PIN_DURATIONS, PIN_DURATIONS, type ChatMessage, type PinnedMessage, type Stroke } from '@shared/types';
+import { ADMIN_PIN_DURATIONS, PIN_DURATIONS, type AutoModWarning, type ChatMessage, type PinnedMessage, type Stroke } from '@shared/types';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { endsIn } from '../lib/live';
 import { useMutes } from '../lib/mutes';
@@ -35,6 +35,9 @@ interface Props {
   /** Copy a drawing shared in chat onto your personal board. */
   onCopyDrawing?: (strokes: Stroke[]) => void;
   pins?: PinnedMessage[];
+  /** Auto-moderation blocked your last message. */
+  warning?: AutoModWarning | null;
+  onDismissWarning?: () => void;
   onPin?: (messageId: string, minutes: number) => void;
   onUnpin?: (messageId: string) => void;
 }
@@ -49,7 +52,7 @@ const preview = (m: ChatMessage) => {
   return [text, m.drawing?.length ? '🖼 Drawing' : ''].filter(Boolean).join(' ').slice(0, 140);
 };
 
-export default function Chat({ roomId, messages, myId, isAdmin, people = [], onSend, onDelete, onEdit, onAddGraph, onCopyDrawing, pins = [], onPin, onUnpin }: Props) {
+export default function Chat({ roomId, messages, myId, isAdmin, people = [], onSend, onDelete, onEdit, onAddGraph, onCopyDrawing, pins = [], onPin, onUnpin, warning, onDismissWarning }: Props) {
   const [text, setText] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -339,6 +342,16 @@ export default function Chat({ roomId, messages, myId, isAdmin, people = [], onS
       </ol>
       {reporting && <ReportMessageDialog message={reporting} onClose={() => setReporting(null)} />}
       {hiddenCount > 0 && <p className="hidden-note">{hiddenCount} message{hiddenCount === 1 ? '' : 's'} from muted people hidden</p>}
+      {warning && (
+        <div className={`automod-warning ${warning.timeoutMinutes ? 'timeout' : ''}`} role="alert">
+          <span>⚠️ {warning.message}</span>
+          {onDismissWarning && (
+            <button className="link" onClick={onDismissWarning} aria-label="Dismiss">
+              ✕
+            </button>
+          )}
+        </div>
+      )}
       {replyingTo && (
         <div className="compose-note">
           ↩ Replying to <strong>{replyingTo.author.displayName}</strong>

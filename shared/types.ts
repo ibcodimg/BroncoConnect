@@ -152,6 +152,7 @@ export const AUDIT_TYPES = [
   'report-resolved',
   'suggestion',
   'suggestion-replied',
+  'automod-blocked',
   'suggestion-status',
   'friend-request',
   'friend-accept',
@@ -186,6 +187,7 @@ export interface AdminStats {
   friendships: number;
   openReports: number;
   openSuggestions: number;
+  autoModNew: number;
   activeBans: number;
   topRooms: { roomId: string; count: number }[];
 }
@@ -322,6 +324,39 @@ export interface ChatMessage {
   mentions?: { publicId: string; displayName: string }[];
   /** A whiteboard drawing shared into chat. */
   drawing?: Stroke[];
+}
+
+// ---- Auto-moderation ----
+
+export type AutoModWhere = 'chat' | 'edit' | 'alert' | 'alert-reply';
+
+/** Sent to someone whose message was blocked. */
+export interface AutoModWarning {
+  message: string;
+  /** Blocked messages in the last hour, including this one. */
+  strikes: number;
+  /** Set when they're timed out from posting. */
+  timeoutMinutes?: number;
+}
+
+/** One blocked message, for the admin Auto-mod tab. */
+export interface AutoModEventView {
+  id: string;
+  user: { publicId: string; displayName: string };
+  where: AutoModWhere;
+  roomId?: string;
+  text: string;
+  terms: string[];
+  strikes: number;
+  timedOut: boolean;
+  reviewed: boolean;
+  createdAt: string;
+}
+
+export interface AutoModTerms {
+  /** The built-in list, masked ("s•••"); exempt one by its index. */
+  builtIn: { index: number; masked: string; exempt: boolean }[];
+  extra: { id: string; term: string; addedBy: string }[];
 }
 
 // ---- Announcements (posted by admins, and by Claude through the code's seed list) ----
@@ -478,6 +513,10 @@ export interface ServerToClientEvents {
   'alert:updated': (alert: CampusAlert) => void;
   'alert:removed': (payload: { id: string }) => void;
   'announcement:new': (a: Announcement) => void;
+  /** Your message was blocked by auto-moderation. */
+  'automod:warning': (w: AutoModWarning) => void;
+  /** Admins only: auto-moderation blocked a message. */
+  'automod:new': (e: AutoModEventView) => void;
   /** An admin replied to, or changed the status of, one of your suggestions. */
   'suggestion:updated': (s: MySuggestion) => void;
   'announcement:updated': (a: Announcement) => void;

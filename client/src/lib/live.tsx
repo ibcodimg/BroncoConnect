@@ -1,4 +1,4 @@
-import { SUGGESTION_STATUS_LABELS, type Announcement, type CampusAlert, type MentionNotice, type MySuggestion } from '@shared/types';
+import { SUGGESTION_STATUS_LABELS, type AutoModEventView, type Announcement, type CampusAlert, type MentionNotice, type MySuggestion } from '@shared/types';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from './api';
 import { useMutes } from './mutes';
@@ -12,7 +12,7 @@ import { socket } from './socket';
 
 export interface Toast {
   id: string;
-  kind: 'alert' | 'mention' | 'announcement' | 'suggestion';
+  kind: 'alert' | 'mention' | 'announcement' | 'suggestion' | 'automod';
   title: string;
   text: string;
   /** Where "Open" goes (mentions). */
@@ -44,6 +44,9 @@ interface Live {
   unseenSuggestions: number;
   markSuggestionsSeen: () => void;
   refreshMySuggestions: () => void;
+  /** Admins: blocked messages nobody has reviewed yet. */
+  autoModNew: number;
+  setAutoModNew: (n: number) => void;
 }
 
 const LiveContext = createContext<Live>({
@@ -64,6 +67,8 @@ const LiveContext = createContext<Live>({
   unseenSuggestions: 0,
   markSuggestionsSeen: () => {},
   refreshMySuggestions: () => {},
+  autoModNew: 0,
+  setAutoModNew: () => {},
 });
 
 const SEEN_KEY = 'broncoconnect:mentionsSeenAt';
@@ -93,7 +98,7 @@ const readSugSeen = () => {
   }
 };
 
-const TOAST_MS = { alert: 20_000, mention: 10_000, announcement: 15_000, suggestion: 15_000 };
+const TOAST_MS = { alert: 20_000, mention: 10_000, announcement: 15_000, suggestion: 15_000, automod: 12_000 };
 
 export function LiveProvider({ children }: { children: ReactNode }) {
   const { me } = useSession();
@@ -109,6 +114,11 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   const [announcementTimes, setAnnouncementTimes] = useState<string[]>([]);
   const [annSeenAt, setAnnSeenAt] = useState(readAnnSeen);
   const [mySuggestions, setMySuggestions] = useState<MySuggestion[]>([]);
+  const [autoModNew, setAutoModNew] = useState(0);
+  const isAdmin = !!me?.isAdmin;
+  useEffect(() => {
+    if (isAdmin) api.admin.automod('new').then((r) => setAutoModNew(r.newCount)).catch(() => {});
+  }, [isAdmin]);
   const [sugSeenAt, setSugSeenAt] = useState(readSugSeen);
   const mySuggestionsRef = useRef(mySuggestions);
   mySuggestionsRef.current = mySuggestions;
@@ -175,6 +185,17 @@ export function LiveProvider({ children }: { children: ReactNode }) {
         text: reply ? reply.text : `Status: ${SUGGESTION_STATUS_LABELS[s.status]}`,
       });
     };
+    const onAutoMod = (e: AutoModEventView) => {
+      setAutoModNew((n) => n + 1);
+      pushToast({
+        id: `automod-${e.id}`,
+        kind: 'automod',
+        title: `🛡 Auto-mod blocked a message from ${e.user.displayName}`,
+        text: e.timedOut ? 'They were timed out for 10 minutes (3 in an hour).' : `Strike ${e.strikes} in the last hour.`,
+        to: '/admin?tab=automod',
+      });
+    };
+    socket.on('automod:new', onAutoMod);
     socket.on('suggestion:updated', onSuggestion);
     socket.on('announcement:new', onAnnouncement);
     socket.on('alert:new', onNew);
@@ -182,6 +203,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     socket.on('alert:removed', onRemoved);
     socket.on('mention:new', onMention);
     return () => {
+      socket.off('automod:new', onAutoMod);
       socket.off('suggestion:updated', onSuggestion);
       socket.off('announcement:new', onAnnouncement);
       socket.off('alert:new', onNew);
@@ -244,8 +266,10 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       unseenSuggestions: mySuggestions.filter((s) => s.updatedByAdminAt && s.updatedByAdminAt > sugSeenAt).length,
       markSuggestionsSeen,
       refreshMySuggestions,
+      autoModNew,
+      setAutoModNew,
     };
-  }, [alerts, now, isMuted, mentions, seenAt, markMentionsSeen, toasts, panel, focusAlertId, upsertAlert, removeAlert, announcementTimes, annSeenAt, markAnnouncementsSeen, mySuggestions, sugSeenAt, markSuggestionsSeen, refreshMySuggestions]);
+  }, [alerts, now, isMuted, mentions, seenAt, markMentionsSeen, toasts, panel, focusAlertId, upsertAlert, removeAlert, announcementTimes, annSeenAt, markAnnouncementsSeen, mySuggestions, sugSeenAt, markSuggestionsSeen, refreshMySuggestions, autoModNew]);
 
   return <LiveContext.Provider value={value}>{children}</LiveContext.Provider>;
 }

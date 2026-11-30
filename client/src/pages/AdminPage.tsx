@@ -5,6 +5,8 @@ import {
   SUGGESTION_STATUS_LABELS,
   SUGGESTION_STATUSES,
   type AdminStats,
+  type AutoModEventView,
+  type AutoModTerms,
   type AuditType,
   type AuditView,
   type BanView,
@@ -19,13 +21,17 @@ import { useSearchParams } from 'react-router-dom';
 import { UserName } from '../components/UserCard';
 import { api, type AdminUser } from '../lib/api';
 import { useSession } from '../lib/session';
+import { useLive } from '../lib/live';
+import { socket } from '../lib/socket';
+import { maskTerm } from '@shared/moderation';
 
-type Tab = 'overview' | 'audit' | 'reports' | 'suggestions' | 'chatrooms' | 'users' | 'bans';
+type Tab = 'overview' | 'audit' | 'reports' | 'automod' | 'suggestions' | 'chatrooms' | 'users' | 'bans';
 
 const TAB_LABELS: Record<Tab, string> = {
   overview: 'Overview',
   audit: 'Audit log',
   reports: 'Reports',
+  automod: '🛡 Auto-mod',
   suggestions: 'Suggestions',
   chatrooms: 'Chatrooms',
   users: 'Users',
@@ -45,7 +51,15 @@ const fmt = (iso: string) => new Date(iso).toLocaleString([], { month: 'short', 
 export default function AdminPage() {
   const { me } = useSession();
   const [params] = useSearchParams();
-  const [tab, setTab] = useState<Tab>(params.get('user') ? 'users' : 'overview');
+  const [tab, setTab] = useState<Tab>(() => {
+    const t = params.get('tab');
+    return t && t in TAB_LABELS ? (t as Tab) : params.get('user') ? 'users' : 'overview';
+  });
+  const { autoModNew } = useLive();
+  useEffect(() => {
+    const t = params.get('tab');
+    if (t && t in TAB_LABELS) setTab(t as Tab);
+  }, [params]);
 
   if (!me) return <p className="page">Connecting…</p>;
   if (!me.isAdmin) return <ClaimAdmin />;
@@ -57,6 +71,7 @@ export default function AdminPage() {
         {(Object.keys(TAB_LABELS) as Tab[]).map((t) => (
           <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>
             {TAB_LABELS[t]}
+            {t === 'automod' && autoModNew > 0 && <span className="badge">{autoModNew}</span>}
           </button>
         ))}
       </div>
@@ -64,6 +79,7 @@ export default function AdminPage() {
       {tab === 'audit' && <AuditLog />}
       {tab === 'reports' && <Reports />}
       {tab === 'suggestions' && <Suggestions />}
+      {tab === 'automod' && <AutoMod />}
       {tab === 'chatrooms' && <Chatrooms />}
       {tab === 'users' && <Users initialQuery={params.get('user') ?? ''} />}
       {tab === 'bans' && <Bans />}
@@ -289,6 +305,7 @@ function Overview() {
     ['Friendships', stats.friendships],
     ['Open reports', stats.openReports],
     ['New suggestions', stats.openSuggestions],
+    ['Blocked messages to review', stats.autoModNew],
     ['Active bans', stats.activeBans],
   ];
   return (
@@ -555,6 +572,223 @@ function Suggestions() {
           <SuggestionItem key={`${s.id}-${s.status}-${s.replies.length}`} s={s} onChanged={load} />
         ))}
       </ul>
+    </section>
+  );
+}
+
+const WHERE_LABELS: Record<AutoModEventView['where'], string> = {
+  chat: '💬 Chat message',
+  edit: '✏️ Message edit',
+  alert: '📣 Campus alert',
+  'alert-reply': '📣 Alert reply',
+};
+
+/** The message with its blocked words masked ("s•••"), unless revealed. */
+function maskedText(text: string, terms: string[]) {
+  if (!terms.length) return text;
+  const re = new RegExp(terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')).join('|'), 'giu');
+  return text.replace(re, (m) => maskTerm(m));
+}
+
+function AutoModEvent({ e, onChanged }: { e: AutoModEventView; onChanged: () => void }) {
+  const [reveal, setReveal] = useState(false);
+  const [hours, setHours] = useState<number | null>(24);
+  const [note, setNote] = useState<string | null>(null);
+  const recent = Date.now() - Date.parse(e.createdAt) < 15 * 60_000;
+  return (
+    <li className={`automod-event ${e.reviewed ? 'reviewed' : ''}`}>
+      <p className="automod-meta">
+        <UserName publicId={e.user.publicId} name={e.user.displayName} /> · {fmt(e.createdAt)} · {WHERE_LABELS[e.where]}
+        {e.roomId && <> in {findRoom(e.roomId)?.name ?? e.roomId}</>}
+        <span className="chip">strike {e.strikes} this hour</span>
+        {e.timedOut && <span className="chip status-in-progress">⏱ timed out 10 min</span>}
+        {e.reviewed && <span className="chip status-resolved">✓ reviewed</span>}
+      </p>
+      <blockquote className="prewrap">{reveal ? e.text : maskedText(e.text, e.terms)}</blockquote>
+      <div className="row automod-actions">
+        <button className="link" onClick={() => setReveal((v) => !v)}>
+          {reveal ? 'Hide words' : 'Show original'}
+        </button>
+        {!e.reviewed && (
+          <button
+            onClick={async () => {
+              await api.admin.reviewAutomod(e.id);
+              onChanged();
+            }}
+          >
+            ✓ Mark reviewed
+          </button>
+        )}
+        {e.timedOut && recent && (
+          <button
+            onClick={async () => {
+              await api.admin.clearTimeout(e.user.publicId);
+              setNote('Timeout lifted.');
+            }}
+          >
+            Lift timeout
+          </button>
+        )}
+        <span className="ban-inline">
+          <select value={hours ?? ''} onChange={(ev) => setHours(ev.target.value === '' ? null : Number(ev.target.value))} aria-label="Ban length">
+            {DURATIONS.map((d) => (
+              <option key={d.label} value={d.hours ?? ''}>
+                {d.label}
+              </option>
+            ))}
+          </select>
+          <button
+            className="danger"
+            onClick={async () => {
+              if (!window.confirm(`Ban ${e.user.displayName}?`)) return;
+              try {
+                await api.admin.ban({ publicId: e.user.publicId, kind: 'user', hours, reason: 'Auto-mod: inappropriate language' });
+                await api.admin.reviewAutomod(e.id);
+                setNote('Banned.');
+                onChanged();
+              } catch (err) {
+                setNote((err as Error).message);
+              }
+            }}
+          >
+            Ban
+          </button>
+        </span>
+        {note && <small className="hint">{note}</small>}
+      </div>
+    </li>
+  );
+}
+
+function AutoModTermsEditor() {
+  const [terms, setTerms] = useState<AutoModTerms | null>(null);
+  const [word, setWord] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    api.admin.automodTerms().then(setTerms).catch((err) => setError((err as Error).message));
+  }, []);
+  useEffect(load, [load]);
+  const add = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      await api.admin.addAutomodTerm(word);
+      setWord('');
+      load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+  if (!terms) return null;
+  return (
+    <details className="automod-terms">
+      <summary>Blocked words ({terms.builtIn.filter((t) => !t.exempt).length} built-in, {terms.extra.length} added)</summary>
+      <p className="hint">
+        Whole words only, any capitalization; nothing clever, so there are no false positives. Private messages aren’t checked.
+      </p>
+      <form className="row" onSubmit={add}>
+        <input value={word} onChange={(e) => setWord(e.target.value)} maxLength={60} placeholder="Add a word or short phrase to block" aria-label="Word to block" />
+        <button className="primary" type="submit" disabled={!word.trim()}>
+          Block it
+        </button>
+      </form>
+      {error && <p className="error">{error}</p>}
+      {terms.extra.length > 0 && (
+        <p className="term-chips">
+          Added:{' '}
+          {terms.extra.map((t) => (
+            <span key={t.id} className="chip" title={`Added by ${t.addedBy}`}>
+              {t.term}
+              <button
+                className="link"
+                onClick={async () => {
+                  await api.admin.deleteAutomodTerm(t.id);
+                  load();
+                }}
+                aria-label={`Stop blocking ${t.term}`}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </p>
+      )}
+      <p className="term-chips">
+        Built-in (tap one to stop or resume blocking it):{' '}
+        {terms.builtIn.map((t) => (
+          <button
+            key={t.index}
+            className={`chip ${t.exempt ? 'exempt' : ''}`}
+            title={t.exempt ? 'Not blocked (exempted). Tap to block again.' : 'Blocked. Tap to exempt.'}
+            onClick={async () => {
+              await api.admin.exemptBuiltIn(t.index, !t.exempt);
+              load();
+            }}
+          >
+            {t.masked}
+          </button>
+        ))}
+      </p>
+    </details>
+  );
+}
+
+function AutoMod() {
+  const { setAutoModNew } = useLive();
+  const [filter, setFilter] = useState<'new' | 'all'>('new');
+  const [data, setData] = useState<{ items: AutoModEventView[]; newCount: number } | null>(null);
+  const load = useCallback(() => {
+    api.admin
+      .automod(filter)
+      .then((d) => {
+        setData(d);
+        setAutoModNew(d.newCount);
+      })
+      .catch(() => setData({ items: [], newCount: 0 }));
+  }, [filter, setAutoModNew]);
+  useEffect(load, [load]);
+  // New blocks show up here live.
+  useEffect(() => {
+    const onNew = () => load();
+    socket.on('automod:new', onNew);
+    return () => {
+      socket.off('automod:new', onNew);
+    };
+  }, [load]);
+
+  return (
+    <section>
+      <p className="hint">
+        Messages with overtly inappropriate words are never posted. The sender is warned, and 3 in an hour gets them a 10-minute timeout
+        from chat and alerts. Every block is listed here.
+      </p>
+      <div className="row">
+        <div className="segmented">
+          <button className={filter === 'new' ? 'active' : ''} onClick={() => setFilter('new')}>
+            To review ({data?.newCount ?? 0})
+          </button>
+          <button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>
+            All (90 days)
+          </button>
+        </div>
+        {!!data?.newCount && (
+          <button
+            onClick={async () => {
+              await api.admin.reviewAutomod('all');
+              load();
+            }}
+          >
+            ✓ Mark all reviewed
+          </button>
+        )}
+      </div>
+      {data?.items.length === 0 && <p className="hint">{filter === 'new' ? 'Nothing to review. 🎉' : 'No blocked messages in the last 90 days.'}</p>}
+      <ul className="report-list">
+        {data?.items.map((e) => (
+          <AutoModEvent key={`${e.id}-${e.reviewed}`} e={e} onChanged={load} />
+        ))}
+      </ul>
+      <AutoModTermsEditor />
     </section>
   );
 }

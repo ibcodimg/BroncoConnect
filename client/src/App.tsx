@@ -21,7 +21,7 @@ import TutoringPage from './pages/TutoringPage';
 
 function Header() {
   const { me, unreadDms, setUnreadDms } = useSession();
-  const { unseenAnnouncements, unseenSuggestions } = useLive();
+  const { unseenAnnouncements, unseenSuggestions, autoModNew } = useLive();
   const myId = me?.publicId;
   const { pathname } = useLocation();
   // Small screens: the nav lives behind a ☰ button. Close it whenever the page changes.
@@ -65,7 +65,11 @@ function Header() {
           Messages{unreadDms > 0 && <span className="badge">{unreadDms}</span>}
         </NavLink>
         <NavLink to="/profile">{me?.hasDisplayName ? me.displayName : 'Create Profile'}</NavLink>
-        {me?.isAdmin && <NavLink to="/admin">Admin</NavLink>}
+        {me?.isAdmin && (
+          <NavLink to="/admin" title={autoModNew ? `${autoModNew} blocked message(s) to review` : undefined}>
+            Admin{autoModNew > 0 && <span className="badge">{autoModNew}</span>}
+          </NavLink>
+        )}
       </nav>
       <HeaderActions />
       </div>

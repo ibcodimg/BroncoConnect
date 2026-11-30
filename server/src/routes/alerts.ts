@@ -3,6 +3,7 @@ import { findRoom } from '../../../shared/buildings';
 import { ALERT_COOLDOWN_MINUTES, ALERT_DURATIONS, ALERT_MAX_LENGTH, type CampusAlert } from '../../../shared/types';
 import { audit } from '../lib/audit';
 import { currentUser, requestIp, requireUser } from '../lib/auth';
+import { moderate, timeoutLeft, timeoutWarning } from '../lib/automod';
 import { emitToRoom } from '../lib/realtime';
 import { Alert } from '../models/Alert';
 import { displayNameOf } from '../models/User';
@@ -70,6 +71,11 @@ alertsRouter.post('/', async (req, res, next) => {
     const minutes = ALERT_DURATIONS.includes(req.body?.minutes) ? (req.body.minutes as number) : 60;
 
     const ip = requestIp(req);
+    const timedOut = await timeoutLeft(me.publicId);
+    if (timedOut) return res.status(403).json({ error: timeoutWarning(timedOut).message });
+    const warning = await moderate(text, { who: me, where: 'alert', roomId: building?.id, ip });
+    if (warning) return res.status(422).json({ error: warning.message, automod: warning });
+
     const since = new Date(Date.now() - ALERT_COOLDOWN_MINUTES * 60_000);
     const recent = await Alert.findOne({ createdAt: { $gt: since }, $or: [{ authorId: me.publicId }, { authorIp: ip }] })
       .sort({ createdAt: -1 })
@@ -111,6 +117,10 @@ alertsRouter.post('/:id/replies', async (req, res, next) => {
 
     const alert = await Alert.findOne({ _id: req.params.id, expiresAt: { $gt: new Date() } });
     if (!alert) return res.status(404).json({ error: 'That alert has ended' });
+    const timedOut = await timeoutLeft(me.publicId);
+    if (timedOut) return res.status(403).json({ error: timeoutWarning(timedOut).message });
+    const warning = await moderate(text, { who: me, where: 'alert-reply', roomId: alert.buildingId ?? undefined, ip: requestIp(req) });
+    if (warning) return res.status(422).json({ error: warning.message, automod: warning });
     if (alert.replies.length >= MAX_REPLIES) return res.status(400).json({ error: 'This alert has too many replies' });
     lastReplyAt.set(me.publicId, now);
     alert.replies.push({ authorId: me.publicId, authorName: me.displayName, text });

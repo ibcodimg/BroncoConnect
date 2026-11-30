@@ -717,3 +717,23 @@ button.small { padding: 0.25rem 0.55rem; font-size: 0.85rem; }
 .header-actions button { position: relative; }
 .header-actions .badge { position: absolute; top: -6px; right: -6px; }
 .segmented .badge { margin-left: 0.3rem; }
+
+/* ---- Auto-moderation ---- */
+.automod-warning {
+  margin: 0.3rem 0.5rem 0; padding: 0.5rem 0.7rem; border-radius: 8px; background: #fdecea; border: 1px solid #f5b7b1; color: #7b241c;
+  font-size: 0.9rem; display: flex; gap: 0.5rem; align-items: flex-start;
+}
+.automod-warning.timeout { background: #fbe3e1; border-color: #e6968f; font-weight: 600; }
+.automod-warning span { flex: 1; }
+.automod-warning .link { text-decoration: none; color: inherit; }
+.automod-event.reviewed { opacity: 0.7; }
+.automod-meta { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin: 0; }
+.automod-actions { gap: 0.6rem; align-items: center; flex-wrap: wrap; }
+.ban-inline { display: inline-flex; gap: 0.3rem; align-items: center; }
+.automod-terms { margin-top: 1.2rem; border: 1px solid var(--line); border-radius: 10px; padding: 0.6rem 0.8rem; background: white; }
+.automod-terms summary { cursor: pointer; font-weight: 600; }
+.automod-terms form input { flex: 1; min-width: 0; }
+.term-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+.term-chips .chip .link { margin-left: 0.25rem; text-decoration: none; }
+.term-chips button.chip { border: 1px solid var(--line); cursor: pointer; }
+.term-chips .chip.exempt { text-decoration: line-through; opacity: 0.55; }

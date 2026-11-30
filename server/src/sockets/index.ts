@@ -25,6 +25,7 @@ import { emitToUser, markOffline, markOnline } from '../lib/realtime';
 import { DirectMessage } from '../models/DirectMessage';
 import { Message } from '../models/Message';
 import { Pin } from '../models/Pin';
+import { moderate, timeoutLeft, timeoutWarning } from '../lib/automod';
 import { StrokeModel } from '../models/Stroke';
 import { User, displayNameOf, majorsOf } from '../models/User';
 import { toDM } from '../routes/dms';
@@ -257,6 +258,14 @@ export function registerSockets(io: IO) {
       socket.data.lastChatAt = now;
 
       try {
+        // Auto-moderation: timed-out people can't post; overtly inappropriate text is never posted.
+        const left = await timeoutLeft(me.publicId);
+        if (left) return socket.emit('automod:warning', timeoutWarning(left));
+        if (clean) {
+          const warning = await moderate(clean, { who: { publicId: me.publicId, displayName: me.displayName }, where: 'chat', roomId, ip: socket.data.ip });
+          if (warning) return socket.emit('automod:warning', warning);
+        }
+
         // Reply: snapshot the original so the quote survives edits and deletes.
         let reply: ReplyRef | undefined;
         if (typeof replyTo === 'string' && MESSAGE_ID.test(replyTo)) {
@@ -335,6 +344,12 @@ export function registerSockets(io: IO) {
       const msg = await Message.findOne({ _id: messageId, roomId, authorId: me.publicId });
       // A drawing's caption may be cleared; ordinary messages can't be edited to nothing.
       if (!msg || msg.text === clean || (!clean && !msg.drawing?.length)) return;
+      const left = await timeoutLeft(me.publicId);
+      if (left) return socket.emit('automod:warning', timeoutWarning(left));
+      if (clean) {
+        const warning = await moderate(clean, { who: { publicId: me.publicId, displayName: me.displayName }, where: 'edit', roomId, ip: socket.data.ip });
+        if (warning) return socket.emit('automod:warning', warning); // the message keeps its old text
+      }
       if ((msg.edits?.length ?? 0) >= MAX_VERSIONS) return socket.emit('error:message', 'This message has been edited too many times.');
       const previous = msg.text;
       msg.edits.push({ text: previous, editedAt: msg.editedAt ?? msg.createdAt });

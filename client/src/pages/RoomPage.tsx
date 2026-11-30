@@ -1,7 +1,7 @@
 import { findRoom, roomKicker } from '@shared/buildings';
 import { shrinkDrawing } from '@shared/drawing';
 import { graphMessage } from '@shared/graph';
-import type { ChatMessage, PinnedMessage, RoomPresence, Stroke } from '@shared/types';
+import type { AutoModWarning, ChatMessage, PinnedMessage, RoomPresence, Stroke } from '@shared/types';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import Chat from '../components/Chat';
@@ -94,6 +94,7 @@ function Room({ roomId }: { roomId: string }) {
   const [presence, setPresence] = useState<RoomPresence | null>(null);
   const [personal, setPersonal] = usePersonalBoard(roomId);
   const [notice, setNotice] = useState<string | null>(null);
+  const [warning, setWarning] = useState<AutoModWarning | null>(null);
   const [graph, setGraph] = useRoomGraph(roomId);
   const [focus, setFocus] = useState<{ id: string; seq: number }>();
   const showWindow = (id: string) => setFocus((f) => ({ id, seq: (f?.seq ?? 0) + 1 }));
@@ -148,6 +149,7 @@ function Room({ roomId }: { roomId: string }) {
     socket.on('chat:cleared', onCleared);
     socket.on('chat:pins', onPins);
     socket.on('error:message', onError);
+    socket.on('automod:warning', setWarning);
     socket.emit('room:join', { roomId });
 
     return () => {
@@ -164,6 +166,7 @@ function Room({ roomId }: { roomId: string }) {
       socket.off('chat:cleared', onCleared);
       socket.off('chat:pins', onPins);
       socket.off('error:message', onError);
+      socket.off('automod:warning', setWarning);
     };
   }, [room, roomId, myPublicId, connected]);
 
@@ -218,6 +221,8 @@ function Room({ roomId }: { roomId: string }) {
           myId={myId}
           isAdmin={me.isAdmin}
           people={presence?.users ?? []}
+          warning={warning}
+          onDismissWarning={() => setWarning(null)}
           pins={pins}
           onPin={(messageId, minutes) => socket.emit('chat:pin', { roomId, messageId, minutes })}
           onUnpin={(messageId) => socket.emit('chat:unpin', { roomId, messageId })}

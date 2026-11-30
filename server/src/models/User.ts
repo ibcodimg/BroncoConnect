@@ -46,6 +46,8 @@ const userSchema = new Schema(
     /** Most recent IP this user connected from (for IP bans). Never shown to other users. */
     lastIp: { type: String },
     isAdmin: { type: Boolean, default: false },
+    /** Auto-moderation timeout: can't post in chat or alerts until then. */
+    chatTimeoutUntil: { type: Date },
   },
   { timestamps: true },
 );
