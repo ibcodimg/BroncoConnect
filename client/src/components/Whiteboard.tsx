@@ -44,15 +44,31 @@ interface Props {
   viewKey?: string;
 }
 
-const MODES: { mode: Mode; label: string; title: string }[] = [
-  { mode: 'hand', label: '✋ Pan', title: 'Drag to move around the board. Anytime: scroll or two fingers to pan; Ctrl+scroll, pinch or + / − to zoom; hold Space to pan.' },
-  { mode: 'select', label: '⬚ Select', title: 'Click or drag a box to select. Ctrl+C / Ctrl+V to copy and paste, Delete to erase.' },
-  { mode: 'pen', label: '✏️ Pen', title: 'Pen' },
-  { mode: 'line', label: '／ Line', title: 'Line' },
-  { mode: 'rect', label: '▭ Rect', title: 'Rectangle' },
-  { mode: 'ellipse', label: '◯ Ellipse', title: 'Ellipse' },
-  { mode: 'fill', label: '🪣 Fill', title: 'Paint bucket: tap inside a closed shape to fill it (tap a fill again to recolor it)' },
-  { mode: 'eraser', label: '🧽 Eraser', title: 'Erase whole strokes you drag over' },
+/** Tools, with their keyboard shortcut (the same letters Figma, Excalidraw and Photoshop use). */
+const MODES: { mode: Mode; label: string; title: string; key: string; alt?: string }[] = [
+  { mode: 'hand', label: '✋ Pan', key: 'H', title: 'Drag to move around the board. Anytime: scroll or two fingers to pan; Ctrl+scroll, pinch or + / − to zoom; hold Space to pan.' },
+  { mode: 'select', label: '⬚ Select', key: 'V', title: 'Click or drag a box to select. Ctrl+C / Ctrl+V to copy and paste, Delete to erase.' },
+  { mode: 'pen', label: '✏️ Pen', key: 'P', alt: 'B', title: 'Pen' },
+  { mode: 'line', label: '／ Line', key: 'L', title: 'Line' },
+  { mode: 'rect', label: '▭ Rect', key: 'R', title: 'Rectangle' },
+  { mode: 'ellipse', label: '◯ Ellipse', key: 'O', title: 'Ellipse' },
+  { mode: 'fill', label: '🪣 Fill', key: 'F', alt: 'G', title: 'Paint bucket: tap inside a closed shape to fill it (tap a fill again to recolor it)' },
+  { mode: 'eraser', label: '🧽 Eraser', key: 'E', title: 'Erase whole strokes you drag over' },
+];
+const MODE_BY_KEY = new Map(MODES.flatMap((m) => [[m.key.toLowerCase(), m.mode] as const, ...(m.alt ? [[m.alt.toLowerCase(), m.mode] as const] : [])]));
+
+/** Everything the keyboard can do on a board (shown with the ? key). */
+const SHORTCUTS: [string, string][] = [
+  ...MODES.map((m): [string, string] => [m.alt ? `${m.key} / ${m.alt}` : m.key, m.label]),
+  ['[  ]', 'Thinner / thicker'],
+  ['Space + drag', 'Pan'],
+  ['+  −  0', 'Zoom in / out / show all drawings'],
+  ['Ctrl+Z', 'Undo'],
+  ['Ctrl+C  Ctrl+V', 'Copy / paste'],
+  ['Ctrl+A', 'Select all'],
+  ['Delete', 'Erase the selection'],
+  ['Arrows', 'Nudge the selection (Shift: further)'],
+  ['Esc', 'Deselect / close this list'],
 ];
 
 const newId = () => crypto.randomUUID();
@@ -228,6 +244,7 @@ export default function Whiteboard(props: Props) {
   const [mode, setMode] = useState<Mode>('pen');
   const [color, setColor] = useState('#1E4D2B');
   const [width, setWidth] = useState(4);
+  const [showKeys, setShowKeys] = useState(false);
   const [locked, setLocked] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [sharing, setSharing] = useState(false);
@@ -449,7 +466,25 @@ export default function Whiteboard(props: Props) {
     if (canTransform) onUpdate(moveStrokes(selectedStrokes, dx, dy));
   };
 
-  const actionList = () => ({ copy, paste, deleteSelected, selectAll, onUndo, nudge, clear: () => setSelected(new Set()), zoom: (f: number) => zoomBy(f), fit: fitDrawings });
+  const pickMode = (m: Mode) => {
+    setMode(m);
+    setFillNote(null);
+    if (m !== 'select') setSelected(new Set());
+  };
+  const actionList = () => ({
+    copy,
+    paste,
+    deleteSelected,
+    selectAll,
+    onUndo,
+    nudge,
+    clear: () => (showKeys ? setShowKeys(false) : setSelected(new Set())),
+    zoom: (f: number) => zoomBy(f),
+    fit: fitDrawings,
+    pickMode,
+    thicker: (d: number) => setWidth((w) => Math.min(20, Math.max(1, w + d))),
+    toggleKeys: () => setShowKeys((v) => !v),
+  });
   const actions = useRef(actionList());
   actions.current = actionList();
 
@@ -468,6 +503,10 @@ export default function Whiteboard(props: Props) {
       else if (!mod && (key === '+' || key === '=')) a.zoom(1.25);
       else if (!mod && (key === '-' || key === '_')) a.zoom(0.8);
       else if (!mod && key === '0') a.fit();
+      else if (!mod && !e.altKey && MODE_BY_KEY.has(key)) a.pickMode(MODE_BY_KEY.get(key)!);
+      else if (!mod && key === '[') a.thicker(-1);
+      else if (!mod && key === ']') a.thicker(1);
+      else if (!mod && (key === '?' || (e.shiftKey && key === '/'))) a.toggleKeys();
       else if (key === ' ' && !e.repeat) {
         spaceHeld.current = true;
         if (canvasRef.current) canvasRef.current.style.cursor = 'grab';
@@ -590,6 +629,9 @@ export default function Whiteboard(props: Props) {
 
   const onPointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
     activeBoard = boardKey;
+    // Clicking the board takes keyboard focus away from text boxes (e.g. the chat box you just typed in),
+    // so the tool shortcuts work instead of typing letters into chat.
+    if (isTyping(document.activeElement)) (document.activeElement as HTMLElement).blur();
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -777,18 +819,22 @@ export default function Whiteboard(props: Props) {
         <h3>{title}</h3>
         <div className="toolbar" role="toolbar" aria-label={`${title} tools`}>
           {MODES.map((t) => (
-            <button key={t.mode} title={t.title} className={mode === t.mode ? 'active' : ''} onClick={() => {
-                setMode(t.mode);
-                setFillNote(null);
-              }}>
+            <button
+              key={t.mode}
+              title={`${t.title} (${t.key}${t.alt ? ` or ${t.alt}` : ''})`}
+              aria-keyshortcuts={[t.key, t.alt].filter(Boolean).join(' ')}
+              className={mode === t.mode ? 'active' : ''}
+              onClick={() => pickMode(t.mode)}
+            >
               {t.label}
+              <kbd className="tool-key">{t.key}</kbd>
             </button>
           ))}
           <label title="Color">
             <input type="color" value={color} onChange={(e) => setColor(e.target.value)} />
           </label>
           <label title="Thickness">
-            <input type="range" min={1} max={20} value={width} onChange={(e) => setWidth(Number(e.target.value))} />
+            <input type="range" min={1} max={20} value={width} onChange={(e) => setWidth(Number(e.target.value))} title="Thickness ([ and ])" />
           </label>
           {collaborative && (
             <label className={`lock-toggle ${locked ? 'on' : ''}`} title="Other people can't erase unerasable ink. They can only hide it by muting you.">
@@ -873,7 +919,31 @@ export default function Whiteboard(props: Props) {
           <button onClick={() => fitTo({ x: 0, y: 0, w: BOARD_WIDTH, h: BOARD_HEIGHT })} title="Whole board">
             🗺
           </button>
+          <button className="keys-button" onClick={() => setShowKeys((v) => !v)} title="Keyboard shortcuts (?)" aria-expanded={showKeys}>
+            ⌨
+          </button>
         </div>
+        {showKeys && (
+          <div className="shortcut-sheet" role="dialog" aria-label="Keyboard shortcuts">
+            <div className="row">
+              <strong>Keyboard shortcuts</strong>
+              <button className="link" onClick={() => setShowKeys(false)} aria-label="Close">
+                ✕
+              </button>
+            </div>
+            <dl>
+              {SHORTCUTS.map(([k, what]) => (
+                <div key={k}>
+                  <dt>
+                    <kbd>{/Mac|iPhone|iPad/.test(navigator.userAgent) ? k.replace(/Ctrl\+/g, '⌘') : k}</kbd>
+                  </dt>
+                  <dd>{what}</dd>
+                </div>
+              ))}
+            </dl>
+            <small className="hint">They work on the board your mouse was last over, and never while you’re typing.</small>
+          </div>
+        )}
       </div>
       <p className="board-hint">
         {mode === 'select'

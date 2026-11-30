@@ -26,6 +26,7 @@ CS 4800 project by Bill Ma. The original pitch is in [`docs/CS4800_Project_Idea_
 | ✅ done | **Pinned messages** (📌): pin a message for 15 min / 1 h / 3 h (admins: up to a week); max 3 per room, one per person; whoever pinned it, the author, or an admin can unpin. |
 | ✅ done | **Paint bucket** (🪣): fills closed areas (holes stay empty), drawn under the ink; recolor by filling again. The shared board blocks fills that would spill over the whole board. Works with select/move/rotate/erase/undo/share. |
 | ✅ done | **Big, zoomable whiteboards**: 4000×2500 boards (6× the old area). Scroll or two fingers to pan; Ctrl+scroll, pinch or +/− to zoom; ✋ Pan tool, Space+drag or middle-drag; zoom buttons, fit-to-drawings, whole-board view and a minimap. Each board remembers your view. |
+| ✅ done | **Whiteboard shortcuts**: V select, H pan, P/B pen, L line, R rect, O ellipse, F/G fill, E eraser, [ ] thickness, ? shows the list (plus the existing Ctrl/⌘ keys, arrows, + − 0, Space). |
 | ✅ done | **Announcements** (📢): app updates and campus news. Admins post/edit/delete (with preview); developer posts live in `server/src/seed/announcements.ts` and are added once on startup. Unread badge + pop-up for new ones. |
 | ✅ scaffolded | **Anonymous, optional profile**: display name, major, commuter or resident, what you're looking for, and your weekly schedule. No account; the site remembers you through a random id in your browser. |
 | ✅ scaffolded | **Find people**: matches by same building, same day, and overlapping time. |
