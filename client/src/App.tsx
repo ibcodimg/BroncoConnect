@@ -7,10 +7,11 @@ import ProfileNudge from './components/ProfileNudge';
 import RecentRooms from './components/RecentRooms';
 import { UserCardProvider } from './components/UserCard';
 import { api } from './lib/api';
-import { LiveProvider } from './lib/live';
+import { LiveProvider, useLive } from './lib/live';
 import { MuteProvider } from './lib/mutes';
 import { SessionProvider, useSession } from './lib/session';
 import AdminPage from './pages/AdminPage';
+import AnnouncementsPage from './pages/AnnouncementsPage';
 import CampusPage from './pages/CampusPage';
 import MessagesPage from './pages/MessagesPage';
 import PeoplePage from './pages/PeoplePage';
@@ -20,6 +21,7 @@ import TutoringPage from './pages/TutoringPage';
 
 function Header() {
   const { me, unreadDms, setUnreadDms } = useSession();
+  const { unseenAnnouncements } = useLive();
   const myId = me?.publicId;
   const { pathname } = useLocation();
   // Small screens: the nav lives behind a ☰ button. Close it whenever the page changes.
@@ -43,7 +45,7 @@ function Header() {
       <LiveButtons />
       <button className="menu-toggle" onClick={() => setMenuOpen((v) => !v)} aria-expanded={menuOpen} aria-label="Menu">
         {menuOpen ? '✕' : '☰'}
-        {!menuOpen && unreadDms > 0 && <span className="badge">{unreadDms}</span>}
+        {!menuOpen && unreadDms + unseenAnnouncements > 0 && <span className="badge">{unreadDms + unseenAnnouncements}</span>}
       </button>
       <div className="header-menu">
       <nav>
@@ -51,6 +53,9 @@ function Header() {
           Campus
         </NavLink>
         <NavLink to="/room/campus">Campus chat</NavLink>
+        <NavLink to="/announcements">
+          Announcements{unseenAnnouncements > 0 && <span className="badge">{unseenAnnouncements}</span>}
+        </NavLink>
         <RecentRooms />
         <NavLink to="/people">People</NavLink>
         <NavLink to="/tutoring">Tutor4Tutor</NavLink>
@@ -96,6 +101,7 @@ function Shell() {
           <Route path="/messages/:publicId" element={<MessagesPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/admin" element={<AdminPage />} />
+          <Route path="/announcements" element={<AnnouncementsPage />} />
           <Route path="/matches" element={<Navigate to="/people" replace />} />
           <Route path="*" element={<p className="page">Page not found.</p>} />
         </Routes>

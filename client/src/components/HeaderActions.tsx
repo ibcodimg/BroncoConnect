@@ -185,11 +185,11 @@ export default function HeaderActions() {
   const [open, setOpen] = useState<'suggest' | 'report' | null>(null);
   return (
     <div className="header-actions">
-      <button onClick={() => setOpen('suggest')} title="Suggest a feature or improvement">
-        💡 Suggestions
+      <button onClick={() => setOpen('suggest')} title="Suggest a feature or improvement" aria-label="Suggestions">
+        💡<span className="hdr-label"> Suggestions</span>
       </button>
-      <button onClick={() => setOpen('report')} title="Report a person or a problem">
-        ⚑ Report
+      <button onClick={() => setOpen('report')} title="Report a person or a problem" aria-label="Report">
+        ⚑<span className="hdr-label"> Report</span>
       </button>
       {open === 'suggest' && <SuggestionDialog onClose={() => setOpen(null)} />}
       {open === 'report' && <ReportDialog onClose={() => setOpen(null)} />}

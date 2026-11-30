@@ -255,7 +255,7 @@ function Toasts() {
               else openPanel('alerts', t.alertId);
             }}
           >
-            {t.kind === 'alert' ? 'View' : 'Open'}
+            {t.kind === 'mention' ? 'Open' : 'View'}
           </button>
           <button className="toast-close" onClick={() => dismissToast(t.id)} aria-label="Dismiss">
             ×

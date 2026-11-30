@@ -3,6 +3,8 @@ import type {
   AuditView,
   BanNotice,
   BanView,
+  Announcement,
+  AnnouncementCategory,
   BuildingSummary,
   CampusAlert,
   Conversation,
@@ -97,6 +99,11 @@ export const api = {
   }) => request<{ ok: true }>('/reports', json('POST', r)),
 
   mentions: () => request<MentionNotice[]>('/mentions'),
+  announcements: () => request<Announcement[]>('/announcements'),
+  postAnnouncement: (a: { title: string; body: string; category: AnnouncementCategory }) => request<Announcement>('/announcements', json('POST', a)),
+  editAnnouncement: (id: string, a: { title: string; body: string; category: AnnouncementCategory }) =>
+    request<Announcement>(`/announcements/${id}`, json('PATCH', a)),
+  deleteAnnouncement: (id: string) => request<{ ok: true }>(`/announcements/${id}`, json('DELETE')),
   alerts: () => request<CampusAlert[]>('/alerts'),
   postAlert: (a: { text: string; buildingId?: string; minutes: number }) => request<CampusAlert>('/alerts', json('POST', a)),
   replyToAlert: (id: string, text: string) => request<CampusAlert>(`/alerts/${id}/replies`, json('POST', { text })),

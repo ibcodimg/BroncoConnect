@@ -339,9 +339,15 @@ input, select { font: inherit; padding: 0.35rem 0.5rem; border: 1px solid var(--
 .tag button { border: none; background: none; color: var(--green); padding: 0 0.3rem; font-size: 1rem; line-height: 1; }
 .tag.small { padding: 0.05rem 0.55rem; font-size: 0.85rem; }
 .tag-suggestions {
-  position: absolute; left: 0; right: 0; z-index: 50; list-style: none; margin: 0.2rem 0 0; padding: 0.3rem;
-  background: white; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px #0002; max-height: 280px; overflow: auto;
+  /* In the page flow (not floating), so an open list pushes the form down instead of covering buttons. */
+  position: static; list-style: none; margin: 0.25rem 0 0; padding: 0.3rem;
+  background: white; border: 1px solid var(--line); border-radius: 8px 8px 0 0; box-shadow: 0 4px 12px #0001; max-height: 240px; overflow: auto;
 }
+.tag-suggestions-footer {
+  display: flex; justify-content: flex-end; align-items: center; gap: 0.5rem; padding: 0.25rem 0.6rem;
+  border: 1px solid var(--line); border-top: none; border-radius: 0 0 8px 8px; background: #fafcfa;
+}
+.tag-suggestions-footer .link { font-weight: 600; text-decoration: none; }
 .tag-suggestions li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.35rem 0.5rem; border-radius: 6px; cursor: pointer; }
 .tag-suggestions li.active { background: #eef4ef; }
 .tag-suggestions small { color: var(--muted); white-space: nowrap; }
@@ -426,7 +432,7 @@ html, body, #root { height: 100%; }
 .presence-measure { width: 0; overflow: hidden; } /* invisible measuring copy must not widen the page */
 img, canvas, svg { max-width: 100%; }
 
-@media (max-width: 1150px) {
+@media (max-width: 1250px) {
   .app-header { flex-wrap: nowrap; padding: 0.5rem 0.75rem; }
   .menu-toggle {
     display: inline-flex; align-items: center; gap: 0.35rem; margin-left: auto;
@@ -594,7 +600,7 @@ button.small { padding: 0.25rem 0.55rem; font-size: 0.85rem; }
 .building-list .alert-dot { margin-left: auto; font-size: 0.85rem; }
 .building-list .alert-dot + .badge { margin-left: 0.3rem; }
 
-@media (max-width: 1150px) {
+@media (max-width: 1250px) {
   .live-buttons { margin-left: auto; }
   .live-buttons + .menu-toggle { margin-left: 0.35rem; }
 }
@@ -633,4 +639,36 @@ button.small { padding: 0.25rem 0.55rem; font-size: 0.85rem; }
 @media (max-width: 800px) {
   .board-minimap { width: 96px; height: 60px; }
   .zoom-controls button { min-width: 36px; height: 34px; }
+}
+
+/* ---- Announcements ---- */
+.announcements-page { max-width: 760px; }
+.announcements-page .segmented { margin: 0.8rem 0; }
+.announcement-list { display: flex; flex-direction: column; gap: 1rem; }
+.announcement { background: white; border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.2rem; }
+.announcement h2 { margin: 0.2rem 0 0.6rem; font-size: 1.3rem; }
+.announcement-meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-size: 0.85rem; color: var(--muted); }
+.announcement-meta .chip { font-size: 0.8rem; }
+.chip.cat-app { background: #e8f2eb; }
+.chip.cat-campus { background: #fff4d6; }
+.announcement-body h3 { margin: 1rem 0 0.3rem; font-size: 1.05rem; color: var(--green); }
+.announcement-body p { margin: 0.4rem 0; line-height: 1.5; }
+.announcement-body ul { margin: 0.3rem 0 0.6rem; padding-left: 1.3rem; line-height: 1.5; }
+.announcement-body a { overflow-wrap: anywhere; }
+.announcement-author { margin: 0.8rem 0 0; color: var(--muted); font-size: 0.9rem; }
+.announcement-author .role { margin-left: 0.5rem; font-size: 0.8rem; background: #f2f4f2; border-radius: 999px; padding: 0.1rem 0.5rem; }
+.announcement-actions { gap: 1rem; margin-top: 0.4rem; }
+.announcement-composer { background: white; border: 1px solid var(--line); border-radius: 12px; padding: 1rem; display: flex; flex-direction: column; gap: 0.5rem; }
+.announcement .announcement-composer { border: none; padding: 0; }
+.announcement-composer h2 { margin: 0; font-size: 1.1rem; }
+.announcement-composer .row { gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+.announcement-composer input { flex: 1 1 220px; min-width: 0; }
+.announcement-composer textarea { width: 100%; font: inherit; padding: 0.5rem; border: 1px solid var(--line); border-radius: 8px; resize: vertical; }
+.announcement-composer .hint { flex: 1 1 200px; }
+.announcement-preview { border: 1px dashed var(--line); border-radius: 8px; padding: 0.5rem 0.8rem; min-height: 6rem; }
+
+/* Mid-size screens (most laptops): icon-only header buttons so the nav stays on one row. Names stay in the tooltip/aria-label. */
+@media (max-width: 1520px) and (min-width: 1251px) {
+  .hdr-label, .live-label { display: none; }
+  .app-header nav a { margin: 0 0.45rem; }
 }

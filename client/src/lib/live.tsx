@@ -1,4 +1,4 @@
-import type { CampusAlert, MentionNotice } from '@shared/types';
+import type { Announcement, CampusAlert, MentionNotice } from '@shared/types';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from './api';
 import { useMutes } from './mutes';
@@ -12,7 +12,7 @@ import { socket } from './socket';
 
 export interface Toast {
   id: string;
-  kind: 'alert' | 'mention';
+  kind: 'alert' | 'mention' | 'announcement';
   title: string;
   text: string;
   /** Where "Open" goes (mentions). */
@@ -36,6 +36,9 @@ interface Live {
   /** Merge a server response (after posting/replying) without waiting for the broadcast. */
   upsertAlert: (a: CampusAlert) => void;
   removeAlert: (id: string) => void;
+  /** Announcements posted since you last opened the Announcements page. */
+  unseenAnnouncements: number;
+  markAnnouncementsSeen: () => void;
 }
 
 const LiveContext = createContext<Live>({
@@ -50,6 +53,8 @@ const LiveContext = createContext<Live>({
   focusAlertId: null,
   upsertAlert: () => {},
   removeAlert: () => {},
+  unseenAnnouncements: 0,
+  markAnnouncementsSeen: () => {},
 });
 
 const SEEN_KEY = 'broncoconnect:mentionsSeenAt';
@@ -61,7 +66,16 @@ const readSeen = () => {
   }
 };
 
-const TOAST_MS = { alert: 20_000, mention: 10_000 };
+const ANN_SEEN_KEY = 'broncoconnect:announcementsSeenAt';
+const readAnnSeen = () => {
+  try {
+    return localStorage.getItem(ANN_SEEN_KEY) ?? '';
+  } catch {
+    return '';
+  }
+};
+
+const TOAST_MS = { alert: 20_000, mention: 10_000, announcement: 15_000 };
 
 export function LiveProvider({ children }: { children: ReactNode }) {
   const { me } = useSession();
@@ -74,6 +88,8 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   const [panel, setPanel] = useState<Panel>(null);
   const [focusAlertId, setFocusAlertId] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [announcementTimes, setAnnouncementTimes] = useState<string[]>([]);
+  const [annSeenAt, setAnnSeenAt] = useState(readAnnSeen);
 
   // Expired alerts drop off on their own.
   useEffect(() => {
@@ -85,6 +101,10 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     if (!myId) return;
     api.alerts().then(setAlerts).catch(() => {});
     api.mentions().then(setMentions).catch(() => {});
+    api
+      .announcements()
+      .then((list) => setAnnouncementTimes(list.map((a) => a.createdAt)))
+      .catch(() => {});
   }, [myId]);
 
   const pushToast = useCallback((t: Toast) => {
@@ -112,11 +132,18 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       const here = window.location.pathname === `/room/${n.roomId}`;
       if (!here) pushToast({ id: `mention-${n.messageId}`, kind: 'mention', title: `@ ${n.from.displayName} mentioned you`, text: n.text, to: `/room/${n.roomId}#msg-${n.messageId}` });
     };
+    const onAnnouncement = (a: Announcement) => {
+      setAnnouncementTimes((prev) => [a.createdAt, ...prev]);
+      if (window.location.pathname !== '/announcements')
+        pushToast({ id: `ann-${a.id}`, kind: 'announcement', title: '📢 New announcement', text: a.title, to: '/announcements' });
+    };
+    socket.on('announcement:new', onAnnouncement);
     socket.on('alert:new', onNew);
     socket.on('alert:updated', upsertAlert);
     socket.on('alert:removed', onRemoved);
     socket.on('mention:new', onMention);
     return () => {
+      socket.off('announcement:new', onAnnouncement);
       socket.off('alert:new', onNew);
       socket.off('alert:updated', upsertAlert);
       socket.off('alert:removed', onRemoved);
@@ -129,6 +156,16 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     setSeenAt(at);
     try {
       localStorage.setItem(SEEN_KEY, at);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const markAnnouncementsSeen = useCallback(() => {
+    const at = new Date().toISOString();
+    setAnnSeenAt(at);
+    try {
+      localStorage.setItem(ANN_SEEN_KEY, at);
     } catch {
       /* ignore */
     }
@@ -151,8 +188,10 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       focusAlertId,
       upsertAlert,
       removeAlert,
+      unseenAnnouncements: announcementTimes.filter((t) => t > annSeenAt).length,
+      markAnnouncementsSeen,
     };
-  }, [alerts, now, isMuted, mentions, seenAt, markMentionsSeen, toasts, panel, focusAlertId, upsertAlert, removeAlert]);
+  }, [alerts, now, isMuted, mentions, seenAt, markMentionsSeen, toasts, panel, focusAlertId, upsertAlert, removeAlert, announcementTimes, annSeenAt, markAnnouncementsSeen]);
 
   return <LiveContext.Provider value={value}>{children}</LiveContext.Provider>;
 }

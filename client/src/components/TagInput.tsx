@@ -67,7 +67,9 @@ export default function TagInput({ label, value, onChange, options, counts, popu
     onChange([...value, t]);
     setText('');
     setActive(0);
-    setOpen(false); // close so the list doesn't cover the rest of the form; typing reopens it
+    // Stay open so several can be picked in a row. (The list sits in the page flow, so it never covers
+    // the Save button the way a floating list did.) Click away, Esc or Done closes it.
+    setOpen(true);
     inputRef.current?.focus();
   };
   const remove = (t: string) => onChange(value.filter((v) => v !== t));
@@ -125,6 +127,7 @@ export default function TagInput({ label, value, onChange, options, counts, popu
         )}
       </div>
       {open && !full && items.length > 0 && (
+        <>
         <ul className="tag-suggestions" id={listId} role="listbox">
           {items.map((item, i) => {
             const custom = item.startsWith('__custom__');
@@ -150,6 +153,21 @@ export default function TagInput({ label, value, onChange, options, counts, popu
             );
           })}
         </ul>
+        <div className="tag-suggestions-footer">
+          <small className="hint">{value.length ? `${value.length} picked · keep choosing or` : 'Pick as many as you like, or'}</small>
+          <button
+            type="button"
+            className="link"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              setOpen(false);
+              setText('');
+            }}
+          >
+            Done ✓
+          </button>
+        </div>
+        </>
       )}
       {full && <small className="hint">Up to {max}.</small>}
     </div>

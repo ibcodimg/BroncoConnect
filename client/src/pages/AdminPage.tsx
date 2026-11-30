@@ -308,6 +308,9 @@ function Overview() {
 const AUDIT_LABELS: Record<AuditType, string> = {
   'chat-message': '💬 Message sent',
   'chat-edited': '✏️ Message edited',
+  'announcement-posted': '📢 Announcement posted',
+  'announcement-edited': '📢 Announcement edited',
+  'announcement-deleted': '📢 Announcement deleted',
   'alert-posted': '📣 Alert posted',
   'alert-reply': '💬 Alert reply',
   'alert-deleted': '🗑 Alert removed',

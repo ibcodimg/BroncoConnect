@@ -142,6 +142,9 @@ export const AUDIT_TYPES = [
   'chat-purged',
   'chat-pinned',
   'chat-unpinned',
+  'announcement-posted',
+  'announcement-edited',
+  'announcement-deleted',
   'alert-posted',
   'alert-reply',
   'alert-deleted',
@@ -293,6 +296,24 @@ export interface ChatMessage {
   drawing?: Stroke[];
 }
 
+// ---- Announcements (posted by admins, and by Claude through the code's seed list) ----
+
+export const ANNOUNCEMENT_CATEGORIES = ['app', 'campus'] as const;
+export type AnnouncementCategory = (typeof ANNOUNCEMENT_CATEGORIES)[number];
+export const ANNOUNCEMENT_TITLE_MAX = 120;
+export const ANNOUNCEMENT_BODY_MAX = 6000;
+
+export interface Announcement {
+  id: string;
+  title: string;
+  /** Plain text. Lines starting with "## " are headings, "- " are bullet points. */
+  body: string;
+  category: AnnouncementCategory;
+  author: { displayName: string; role: 'admin' | 'dev' };
+  createdAt: string;
+  editedAt?: string;
+}
+
 // ---- Pinned chat messages ----
 
 /** Minutes a pin can last. Everyone gets the first list; admins also get the second. */
@@ -428,6 +449,9 @@ export interface ServerToClientEvents {
   'alert:new': (alert: CampusAlert) => void;
   'alert:updated': (alert: CampusAlert) => void;
   'alert:removed': (payload: { id: string }) => void;
+  'announcement:new': (a: Announcement) => void;
+  'announcement:updated': (a: Announcement) => void;
+  'announcement:removed': (payload: { id: string }) => void;
   'chat:removed': (payload: { roomId: string; messageId: string }) => void;
   'chat:edited': (message: ChatMessage) => void;
   /** An admin purged a room's messages ('all' = every room). */
