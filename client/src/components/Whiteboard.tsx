@@ -651,6 +651,7 @@ export default function Whiteboard(props: Props) {
       pendingFill.current = { p, cx: l.x, cy: l.y };
       return;
     }
+    if (mode === 'hand') return; // (panning was handled above)
     setSelected(new Set());
     draft.current = {
       id: newId(),
