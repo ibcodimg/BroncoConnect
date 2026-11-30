@@ -188,7 +188,7 @@ export default function AnnouncementsPage() {
 
   return (
     <div className="page announcements-page">
-      <h1>📢 Announcements</h1>
+      <h1>📢 Website Announcements</h1>
       <p className="hint">BroncoConnect updates and Cal Poly Pomona news. Only admins can post here.</p>
       {isAdmin && <Composer onDone={replace} />}
       <div className="segmented" role="tablist" aria-label="Show">

@@ -10,7 +10,7 @@ const SEEDED: { key: string; title: string; category: 'app' | 'campus'; publishe
     title: 'Patch notes: bigger whiteboards & pinned messages',
     category: 'app',
     publishedAt: '2026-11-29T20:00:00-08:00',
-    body: `Welcome to Announcements! This is where BroncoConnect updates and campus news will be posted.
+    body: `Welcome to Website Announcements! This is where BroncoConnect updates and campus news will be posted.
 
 ## Bigger whiteboards
 - Every chatroom's whiteboards are now 6 times bigger.

@@ -432,7 +432,7 @@ html, body, #root { height: 100%; }
 .presence-measure { width: 0; overflow: hidden; } /* invisible measuring copy must not widen the page */
 img, canvas, svg { max-width: 100%; }
 
-@media (max-width: 1250px) {
+@media (max-width: 1320px) {
   .app-header { flex-wrap: nowrap; padding: 0.5rem 0.75rem; }
   .menu-toggle {
     display: inline-flex; align-items: center; gap: 0.35rem; margin-left: auto;
@@ -564,7 +564,12 @@ button.small { padding: 0.25rem 0.55rem; font-size: 0.85rem; }
 .whiteboard .share-box input { flex: 1; min-width: 0; }
 
 /* ---- Campus alerts, mentions panel, toasts ---- */
-.live-buttons { display: flex; gap: 0.35rem; margin-left: 0.5rem; }
+.live-buttons { display: flex; gap: 0.35rem; margin-left: 0.4rem; }
+/* Desktop order: logo … nav, Suggestions, Report, 📣, 🔔 (all pushed to the right). On small screens the
+   nav is in the ☰ menu (taken out of the row), leaving logo … 📣 🔔 ☰. */
+.app-header .header-menu { order: 1; margin-left: auto; }
+.app-header .live-buttons { order: 2; }
+.app-header .menu-toggle { order: 3; }
 .live-buttons button {
   position: relative; background: transparent; color: white; border: 1px solid #ffffff66; padding: 0.3rem 0.6rem; font-size: 0.95rem; white-space: nowrap;
 }
@@ -600,7 +605,7 @@ button.small { padding: 0.25rem 0.55rem; font-size: 0.85rem; }
 .building-list .alert-dot { margin-left: auto; font-size: 0.85rem; }
 .building-list .alert-dot + .badge { margin-left: 0.3rem; }
 
-@media (max-width: 1250px) {
+@media (max-width: 1320px) {
   .live-buttons { margin-left: auto; }
   .live-buttons + .menu-toggle { margin-left: 0.35rem; }
 }
@@ -668,7 +673,7 @@ button.small { padding: 0.25rem 0.55rem; font-size: 0.85rem; }
 .announcement-preview { border: 1px dashed var(--line); border-radius: 8px; padding: 0.5rem 0.8rem; min-height: 6rem; }
 
 /* Mid-size screens (most laptops): icon-only header buttons so the nav stays on one row. Names stay in the tooltip/aria-label. */
-@media (max-width: 1520px) and (min-width: 1251px) {
+@media (max-width: 1520px) and (min-width: 1321px) {
   .hdr-label, .live-label { display: none; }
   .app-header nav a { margin: 0 0.45rem; }
 }

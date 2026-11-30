@@ -54,7 +54,7 @@ function Header() {
         </NavLink>
         <NavLink to="/room/campus">Campus chat</NavLink>
         <NavLink to="/announcements">
-          Announcements{unseenAnnouncements > 0 && <span className="badge">{unseenAnnouncements}</span>}
+          Website Announcements{unseenAnnouncements > 0 && <span className="badge">{unseenAnnouncements}</span>}
         </NavLink>
         <RecentRooms />
         <NavLink to="/people">People</NavLink>
